@@ -3,14 +3,16 @@
 
 package com.librestatic.opencinecam.storage
 
+import android.content.ContentResolver
 import android.content.Context
 import android.media.MediaFormat
+import android.net.Uri
 import android.util.Log
 import com.librestatic.opencinecam.camera.EncodedSampleListener
 import java.io.File
 
 /**
- * PLAN-072: where the side index of a drive take lives, `filesDir/take-index/<takeId>.ocix`, keyed by the recording
+ * Where the side index of an encoded take lives, `filesDir/take-index/<takeId>.ocix`, keyed by the recording
  * journal's take id. The journal owns its life: it is deleted when the entry is resolved (committed, discarded or
  * published incomplete) and kept while the take waits for recovery, which reads it ([Mp4MoovRebuilder]).
  *
@@ -34,6 +36,39 @@ internal class TakeIndexFiles(context: Context) {
     fun delete(takeId: String) {
         receiptOf(takeId).delete()
         fileOf(takeId).delete()
+    }
+
+    /**
+     * Only on a storage worker, with exclusive ownership of the retired take. The caller has obtained [uri]
+     * from its own live take or the recording journal's owned rows. Open without truncation; even when the
+     * muxer did not report success, an existing moov takes precedence. Never claim a repair from file size.
+     * An interrupted publication can retry this: its receipt is bound to both take and URI.
+     */
+    fun repair(resolver: ContentResolver, takeId: String, uri: Uri): Mp4RebuildResult.Rebuilt? {
+        val file = fileOf(takeId)
+        if (!file.isFile) return null
+        val mark = DriveDescriptors.releaseMark(uri)
+        val result = requireNotNull(resolver.openFileDescriptor(uri, "rw")) { "Recording video could not be opened" }
+            .useOnDrive(uri, mark) { descriptor ->
+                DuplexFileChannel.open(descriptor.fileDescriptor).use { channel ->
+                    Mp4MoovRebuilder.rebuildIfMissing(FileChannelMp4Access(channel)) {
+                        // The repair also expands each 18-byte record into sample objects and timing tables.
+                        // Leave an oversized index unparsed instead of risking process death on each restart.
+                        val vm = Runtime.getRuntime()
+                        val headroom = vm.maxMemory() - (vm.totalMemory() - vm.freeMemory())
+                        if (file.length() <= headroom / 12L) readTakeSampleIndex(file) else null
+                    }
+                }
+            }
+        Log.i("RecordingRecovery", "Take $takeId: moov rebuild $result")
+        return when (result) {
+            is Mp4RebuildResult.Rebuilt -> result.also { rebuilt ->
+                runCatching { writeReceipt(takeId, uri.toString(), rebuilt) }
+                    .onFailure { Log.w("RecordingRecovery", "Take $takeId: the rebuild receipt could not be kept", it) }
+            }
+            Mp4RebuildResult.NotNeeded -> readReceipt(takeId, uri.toString())
+            is Mp4RebuildResult.Failed -> null
+        }
     }
 
     /** Keeps the receipt of [result], the moov rebuilt in the take's file [uri]: written to a `.part`, synced and renamed. */
@@ -86,7 +121,7 @@ internal class TakeIndexFiles(context: Context) {
 }
 
 /**
- * Feeds one drive take's [TakeSampleIndexWriter] from the GPU pipeline's drain threads. The file is created with the
+ * Feeds one take's [TakeSampleIndexWriter] from the direct or GPU pipeline's drain threads. The file is created with the
  * first track, so a route that never calls it (MediaRecorder) leaves nothing behind. It reaches the kernel about once a
  * second ([flushIntervalNs]), checked from the sample path with no allocation. A writer that cannot be created is logged
  * once and the take records without an index; an I/O failure later propagates to the pipeline's guard, which stops
@@ -102,6 +137,7 @@ internal class TakeIndexListener(
     private var unavailable = false
     private var closed = false
     private var lastFlushNs = 0L
+    private var firstVideoPending = true
 
     @Synchronized
     override fun onTrack(video: Boolean, format: MediaFormat, rotationDegrees: Int) {
@@ -117,7 +153,9 @@ internal class TakeIndexListener(
         val target = writer ?: return
         target.writeSample(kind(video), size, presentationTimeUs, flags)
         val now = nanoTime()
-        if (now - lastFlushNs >= flushIntervalNs) {
+        // The first picture may be the only random access point before an early interruption.
+        if ((video && firstVideoPending) || now - lastFlushNs >= flushIntervalNs) {
+            if (video) firstVideoPending = false
             lastFlushNs = now
             target.flush()
         }

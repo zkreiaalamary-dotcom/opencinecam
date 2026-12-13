@@ -95,7 +95,19 @@ class HevcVuiTransferTest {
         val once = HevcVuiTransfer.rewrite(annexB(fixtures[0].sps), HevcVuiTransfer.UNSPECIFIED)
         val twice = HevcVuiTransfer.rewrite(once.bytes, HevcVuiTransfer.UNSPECIFIED)
         assertArrayEquals(once.bytes, twice.bytes)
+        assertSame(once.bytes, twice.bytes)
         assertEquals(HevcVuiTransfer.UNSPECIFIED, twice.previousTransfer)
+    }
+
+    @Test
+    fun readsCodedDepthIndependentlyOfTheTransferTag() {
+        fixtures.filterNot { it.name == "synthetic-full-syntax" }.forEach { fixture ->
+            assertEquals(fixture.name, 10 to 10, HevcVuiTransfer.codedDepths(annexB(fixture.sps)))
+        }
+        // libx265, yuv420p. The requested encoder profile must never substitute for a parsed bit depth.
+        val eightBit = "42010101600000030090000003000003001ea0142061f265959a4932bc05a02000000300200000030301"
+        assertEquals(8 to 8, HevcVuiTransfer.codedDepths(annexB(eightBit)))
+        assertNull(HevcVuiTransfer.codedDepths(annexB("2601af0000030100")))
     }
 
     @Test

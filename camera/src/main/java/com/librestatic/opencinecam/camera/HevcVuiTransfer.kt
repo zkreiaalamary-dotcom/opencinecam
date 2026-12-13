@@ -35,7 +35,7 @@ object HevcVuiTransfer {
      */
     fun rewrite(annexB: ByteArray, transfer: Int): Result {
         require(transfer in 0..255) { "H.273 transfer must fit in 8 bits: $transfer" }
-        val output = java.io.ByteArrayOutputStream(annexB.size + 4)
+        var output: java.io.ByteArrayOutputStream? = null
         var copied = 0
         var previous: Int? = null
         for ((start, end) in nalUnits(annexB)) {
@@ -44,14 +44,16 @@ object HevcVuiTransfer {
             val rbsp = unescape(nal)
             val bit = transferBitOffset(rbsp) ?: continue
             previous = readBits(rbsp, bit, 8)
+            if (previous == transfer) continue
             writeBits(rbsp, bit, 8, transfer)
-            output.write(annexB, copied, start - copied)
-            output.write(escape(rbsp))
+            val target = output ?: java.io.ByteArrayOutputStream(annexB.size + 4).also { output = it }
+            target.write(annexB, copied, start - copied)
+            target.write(escape(rbsp))
             copied = end
         }
-        if (copied == 0) return Result(annexB, previous)
-        output.write(annexB, copied, annexB.size - copied)
-        return Result(output.toByteArray(), previous)
+        val target = output ?: return Result(annexB, previous)
+        target.write(annexB, copied, annexB.size - copied)
+        return Result(target.toByteArray(), previous)
     }
 
     /** Transfer of the first SPS in [annexB] with a colour description, or null. */
@@ -112,9 +114,18 @@ object HevcVuiTransfer {
         return out.toByteArray()
     }
 
-    /** Bit offset of `transfer_characteristics` in an SPS RBSP (header included), or null when absent. */
-    internal fun transferBitOffset(rbsp: ByteArray): Int? {
-        val r = BitReader(rbsp)
+    /** Encoded bit depths from the first SPS. This says nothing about upstream effective precision. */
+    internal fun codedDepths(annexB: ByteArray): Pair<Int, Int>? = nalUnits(annexB).firstNotNullOfOrNull { (start, end) ->
+        if (end - start < 2 || (annexB[start].toInt() shr 1) and 0x3F != SPS_NAL_TYPE) return@firstNotNullOfOrNull null
+        val r = BitReader(unescape(annexB.copyOfRange(start, end)))
+        skipToBitDepth(r)
+        val y = r.ue()
+        val c = r.ue()
+        require(y in 0..8 && c in 0..8) { "Unsupported coded bit depth" }
+        (y + 8) to (c + 8)
+    }
+
+    private fun skipToBitDepth(r: BitReader): Int {
         r.skip(16) // NAL unit header
         r.skip(4) // sps_video_parameter_set_id
         val maxSubLayersMinus1 = r.u(3)
@@ -124,6 +135,13 @@ object HevcVuiTransfer {
         if (r.ue() == 3) r.skip(1) // chroma_format_idc, separate_colour_plane_flag
         r.ue(); r.ue() // pic_width/height_in_luma_samples
         if (r.flag()) repeat(4) { r.ue() } // conformance window offsets
+        return maxSubLayersMinus1
+    }
+
+    /** Bit offset of `transfer_characteristics` in an SPS RBSP (header included), or null when absent. */
+    internal fun transferBitOffset(rbsp: ByteArray): Int? {
+        val r = BitReader(rbsp)
+        val maxSubLayersMinus1 = skipToBitDepth(r)
         r.ue(); r.ue() // bit_depth_luma/chroma_minus8
         val log2MaxPocLsb = r.ue() + 4
         val orderingForAll = r.flag()

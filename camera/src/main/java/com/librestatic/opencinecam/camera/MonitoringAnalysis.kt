@@ -16,6 +16,7 @@ class MonitoringScopeFrame(
     val sampledWidth: Int,
     val sampledHeight: Int,
     val options: MonitoringOptions = MonitoringOptions(),
+    rgbParade: IntArray = IntArray(0),
 ) {
     init {
         require(sampledWidth > 0 && sampledHeight > 0 && sampleCount in 1..MAX_PIXELS &&
@@ -23,6 +24,25 @@ class MonitoringScopeFrame(
         require(waveformDensity.size in setOf(0, GRID_SIZE * GRID_SIZE) &&
             vectorscopeCounts.size in setOf(0, GRID_SIZE * GRID_SIZE) &&
             falseColorBands.size in setOf(0, FALSE_COLOR_WIDTH * FALSE_COLOR_HEIGHT))
+    }
+    // Row-major, 32 source columns per channel, 64 signal levels. No boxed counts in the live path.
+    private val parade = rgbParade.copyOf()
+    val hasParade: Boolean get() = parade.isNotEmpty()
+    fun paradeCount(channel: Int, x: Int, row: Int): Int {
+        require(channel in 0..2 && x in 0..31 && row in 0..63)
+        return parade[channel * 2048 + row * 32 + x]
+    }
+    init {
+        require(parade.isEmpty() || parade.size == 6144)
+        if (hasParade) for (channel in 0..2) {
+            var total = 0L
+            for (i in 0 until 2048) {
+                val n = parade[channel * 2048 + i]
+                require(n >= 0)
+                total += n
+            }
+            require(total == sampleCount.toLong())
+        }
     }
     val waveformDensity: List<Int> = Collections.unmodifiableList(waveformDensity.toList())
     val vectorscopeCounts: List<Int> = Collections.unmodifiableList(vectorscopeCounts.toList())
@@ -55,6 +75,7 @@ fun analyzeMonitoringRgb(width: Int, height: Int, rgb: ByteArray, options: Monit
     val pixels = width.toLong() * height
     require(pixels in 1..MonitoringScopeFrame.MAX_PIXELS.toLong() && rgb.size.toLong() == pixels * 3)
     val count = pixels.toInt()
+    val parade = if (options.waveformEnabled) IntArray(6144) else IntArray(0)
     val waveform = if (options.waveformEnabled) IntArray(64 * 64) else IntArray(0)
     val vectors = if (options.vectorscopeEnabled) IntArray(64 * 64) else IntArray(0)
     val luma = if (options.falseColorEnabled) ByteArray(count) else ByteArray(0)
@@ -74,6 +95,10 @@ fun analyzeMonitoringRgb(width: Int, height: Int, rgb: ByteArray, options: Monit
             if (options.waveformEnabled) {
                 val x = (index % width).toLong() * 64 / width
                 waveform[(63 - y / 4) * 64 + x.toInt()]++
+                val column = x.toInt() / 2
+                parade[(63 - r / 4) * 32 + column]++
+                parade[2048 + (63 - g / 4) * 32 + column]++
+                parade[4096 + (63 - b / 4) * 32 + column]++
             }
             if (options.vectorscopeEnabled) {
                 // Integer numerator keeps all neutral values exactly centered (no float drift).
@@ -116,5 +141,5 @@ fun analyzeMonitoringRgb(width: Int, height: Int, rgb: ByteArray, options: Monit
             else -> FalseColorBand.CLIP
         }
     } else emptyList()
-    return MonitoringScopeFrame(waveform.toList(), vectors.toList(), bands, count, domain, width, height, options)
+    return MonitoringScopeFrame(waveform.toList(), vectors.toList(), bands, count, domain, width, height, options, parade)
 }

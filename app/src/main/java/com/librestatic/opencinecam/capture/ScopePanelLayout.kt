@@ -7,12 +7,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 
 /** The scopes the panel can show, in tab order. */
-internal enum class ScopeTab { WAVEFORM, VECTORSCOPE, FALSE_COLOR, HISTOGRAM }
+internal enum class ScopeTab { WAVEFORM, PARADE, VECTORSCOPE, FALSE_COLOR, HISTOGRAM }
 
 /** One tab per scope the operator turned on; the histogram joins only when the host feeds it. */
 internal fun enabledScopeTabs(waveform: Boolean, vectorscope: Boolean, falseColor: Boolean, histogram: Boolean): List<ScopeTab> =
     buildList {
-        if (waveform) add(ScopeTab.WAVEFORM)
+        if (waveform) {
+            add(ScopeTab.WAVEFORM)
+            add(ScopeTab.PARADE)
+        }
         if (vectorscope) add(ScopeTab.VECTORSCOPE)
         if (falseColor) add(ScopeTab.FALSE_COLOR)
         if (histogram) add(ScopeTab.HISTOGRAM)
@@ -73,7 +76,7 @@ internal fun scopeHeaderPlan(availableDp: Float, fullLabelsDp: List<Float>, shor
 
 /** Height each scope needs to read well when the panel stacks them in a tall pane. */
 internal fun stackedScopeHeightDp(tab: ScopeTab, widthDp: Float): Float = when (tab) {
-    ScopeTab.WAVEFORM -> (widthDp * .45f).coerceIn(120f, 220f)
+    ScopeTab.WAVEFORM, ScopeTab.PARADE -> (widthDp * .45f).coerceIn(120f, 220f)
     ScopeTab.VECTORSCOPE -> minOf(widthDp, 260f).coerceAtLeast(140f)
     ScopeTab.FALSE_COLOR -> 136f
     ScopeTab.HISTOGRAM -> (widthDp * .3f).coerceIn(80f, 140f)

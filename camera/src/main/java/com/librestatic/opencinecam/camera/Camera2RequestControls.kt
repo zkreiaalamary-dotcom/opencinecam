@@ -55,15 +55,24 @@ internal fun Camera2PreviewEngine.reportRecordingWhiteBalance(request: CaptureRe
     val before = recordingWbGate.status
     val held = heldRecordingWb
     val fixed = held != WhiteBalanceSelection.Auto && held != WhiteBalanceSelection.Preset(CaptureRequest.CONTROL_AWB_MODE_AUTO)
-    val status = if (fixed) recordingWbGate.observeFixed(recordingWbToken, SystemClock.elapsedRealtime(),
-        fixedRecordingWhiteBalanceMatches(held, request, result), result.get(android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP))
-    else recordingWbGate.observe(recordingWbToken, SystemClock.elapsedRealtime(),
-        request.get(CaptureRequest.CONTROL_AWB_MODE) == CaptureRequest.CONTROL_AWB_MODE_AUTO,
-        result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_MODE) == CaptureRequest.CONTROL_AWB_MODE_AUTO,
-        request.get(CaptureRequest.CONTROL_AWB_LOCK) == true,
-        result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_LOCK),
-        result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_STATE),
-        result.get(android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP))
+    val now = SystemClock.elapsedRealtime()
+    val timestamp = result.get(android.hardware.camera2.CaptureResult.SENSOR_TIMESTAMP)
+    val status = if (fixed) {
+        val matches = fixedRecordingWhiteBalanceMatches(held, request, result)
+        val ready = recordingBalanceReady(now, result, matches)
+        recordingWbGate.observeFixed(recordingWbToken, now, matches && ready, timestamp)
+    } else {
+        val autoRequested = request.get(CaptureRequest.CONTROL_AWB_MODE) == CaptureRequest.CONTROL_AWB_MODE_AUTO
+        val autoReported = result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_MODE) == CaptureRequest.CONTROL_AWB_MODE_AUTO
+        val lockRequested = request.get(CaptureRequest.CONTROL_AWB_LOCK) == true
+        val lockReported = result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_LOCK)
+        val awbState = result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_STATE)
+        val converged = autoRequested && autoReported && !lockRequested && lockReported == false &&
+            awbState == android.hardware.camera2.CaptureResult.CONTROL_AWB_STATE_CONVERGED
+        val ready = before != RecordingWhiteBalanceStatus.CONVERGING || recordingBalanceReady(now, result, converged)
+        recordingWbGate.observe(recordingWbToken, now, autoRequested, autoReported,
+            lockRequested, lockReported, awbState.takeIf { ready }, timestamp)
+    }
     when {
         status == RecordingWhiteBalanceStatus.FAILED -> failRecordingWhiteBalance("white-balance-lock-timeout")
         status == RecordingWhiteBalanceStatus.LOCKING && before != status -> submitRecordingWhiteBalance()

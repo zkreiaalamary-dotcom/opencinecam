@@ -38,7 +38,11 @@ class FileChannelMp4Access(private val channel: FileChannel) : Mp4Access {
     override fun write(position: Long, data: ByteArray) {
         val buffer = ByteBuffer.wrap(data)
         var at = position
-        while (buffer.hasRemaining()) at += channel.write(buffer, at)
+        while (buffer.hasRemaining()) {
+            val written = channel.write(buffer, at)
+            if (written <= 0) throw java.io.IOException("MP4 repair made no write progress")
+            at += written
+        }
     }
 
     override fun sync() = channel.force(true)
@@ -81,11 +85,15 @@ sealed interface Mp4RebuildResult {
  * first incomplete sample, at zeros, or when the index runs out.
  */
 object Mp4MoovRebuilder {
-    fun rebuildMoov(access: Mp4Access, index: TakeSampleIndex): Mp4RebuildResult {
+    fun rebuildMoov(access: Mp4Access, index: TakeSampleIndex): Mp4RebuildResult = rebuildIfMissing(access) { index }
+
+    /** Most encoder failures still leave a valid moov. Do not load a long take's side index in that case. */
+    internal fun rebuildIfMissing(access: Mp4Access, readIndex: () -> TakeSampleIndex?): Mp4RebuildResult {
         val layout = when (val parsed = parseTopLevel(access)) {
             is TopLevel.Done -> return parsed.result
             is TopLevel.Found -> parsed
         }
+        val index = readIndex() ?: return Mp4RebuildResult.Failed("sample index unavailable")
         val walk = MdatWalk(access, layout.payloadStart, layout.payloadEnd, index).run()
         if (walk.samples.isEmpty()) return Mp4RebuildResult.Failed("no complete sample in the mdat")
         val moov = try {

@@ -620,7 +620,7 @@ internal fun Camera2PreviewEngine.configureDirect10BitLogSession(
                         applyTargetFps(this, descriptor)
                         applyManualControls(this, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
                         if (profile.huaweiCuvaHdr) {
-                            applyHuaweiCuvaVideoMode(this, descriptor)
+                            check(applyHuaweiCuvaVideoMode(this, descriptor)) { "CUVA request rejected. Direct Main10 cancelled." }
                             HuaweiVendorControls.applyHighFpsCadenceLock(this, huaweiChars, descriptor.cameraId, requestedTargetFps)
                         }
                     }
@@ -646,54 +646,17 @@ internal fun Camera2PreviewEngine.configureDirect10BitLogSession(
                         applyEngineRequest(EngineRequestMode.LOG_RECORD)
                         applyTargetFps(this, descriptor)
                         applyManualControls(this, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                        applyHuaweiCuvaVideoMode(this, descriptor)
+                        check(applyHuaweiCuvaVideoMode(this, descriptor)) { "CUVA request rejected. Direct Main10 cancelled." }
                         HuaweiVendorControls.applyHighFpsCadenceLock(this, huaweiChars, descriptor.cameraId, requestedTargetFps)
                         HuaweiVendorControls.applyVariableAperture(this, huaweiChars, descriptor.cameraId, null)
                     }
                     repeatingBuilder = warmupBuilder
-                    var phase = 1
-                    var phaseFrames = 0
-                    var phaseStartMs = SystemClock.elapsedRealtime()
-                    val warmupCallback = object : CameraCaptureSession.CaptureCallback() {
-                        private fun advanceWarmup() {
-                            if (phase >= 3) return
-                            if (currentGeneration != generation || !logPreviewEnabled || !ownsTake() || session !== configured) return
-                            try {
-                                phaseFrames++
-                                val elapsed = SystemClock.elapsedRealtime() - phaseStartMs
-                                if (phase == 1 && phaseFrames >= 7 && elapsed >= 230L) {
-                                    phase = 2
-                                    phaseFrames = 0
-                                    phaseStartMs = SystemClock.elapsedRealtime()
-                                    applyManualControls(warmupBuilder, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
-                                    configured.setSingleRepeatingRequest(warmupBuilder.build(), cameraExecutor, this)
-                                } else if (phase == 2 && phaseFrames >= 6 && elapsed >= 180L) {
-                                    phase = 3
-                                    armDirectRecording()
-                                }
-                            } catch (failure: Throwable) {
-                                phase = 3
-                                onConfigureFailure(failure)
-                            }
-                        }
-
-                        override fun onCaptureCompleted(
-                            session: CameraCaptureSession,
-                            request: CaptureRequest,
-                            result: TotalCaptureResult,
-                        ) {
-                            advanceWarmup()
-                        }
-
-                        override fun onCaptureFailed(
-                            session: CameraCaptureSession,
-                            request: CaptureRequest,
-                            failure: CaptureFailure,
-                        ) {
-                            advanceWarmup()
-                        }
-                    }
-                    configured.setSingleRepeatingRequest(warmupBuilder.build(), cameraExecutor, warmupCallback)
+                    settleDirectIris(
+                        configured, warmupBuilder,
+                        current = { currentGeneration == generation && logPreviewEnabled && ownsTake() && session === configured },
+                        arm = ::armDirectRecording,
+                        failed = onConfigureFailure,
+                    )
                 } catch (failure: Throwable) {
                     onConfigureFailure(failure)
                 }
@@ -718,7 +681,7 @@ internal fun Camera2PreviewEngine.configureDirect10BitLogSession(
                     applyImageProcessing(this)
                     applyDynamicFpsSession(this)
                     applyTargetFps(this, descriptor)
-                    applyHuaweiCuvaVideoMode(this, descriptor)
+                    check(applyHuaweiCuvaVideoMode(this, descriptor)) { "CUVA request rejected. Direct Main10 cancelled." }
                     if (descriptor.variableApertures.isNotEmpty()) {
                         HuaweiVendorControls.applyVariableAperture(
                             this,
@@ -742,20 +705,29 @@ internal fun Camera2PreviewEngine.configureDirect10BitLogSession(
     }
 }
 
+// This verifies the request's serialized value, not the sensor or the HAL's output.
+// The desktop raster check still has to screen the decoded file.
+internal fun cuvaRequestEnabled(value: Any?): Boolean = when (value) {
+    is ByteArray -> value.singleOrNull()?.toInt() == 1
+    is IntArray -> value.singleOrNull() == 1
+    else -> false
+}
+
 private fun Camera2PreviewEngine.applyHuaweiCuvaVideoMode(
     builder: CaptureRequest.Builder,
     descriptor: Camera2CameraDescriptor,
-) {
+): Boolean {
     val key = runCatching {
         manager.getCameraCharacteristics(descriptor.cameraId).availableCaptureRequestKeys
             .firstOrNull { it.name == HUAWEI_CUVA_VIDEO_MODE_KEY }
-    }.getOrNull() ?: return
+    }.getOrNull() ?: return false
+    fun <T> writeAndCheck(typed: CaptureRequest.Key<T>, value: T) = runCatching {
+        builder.set(typed, value)
+        cuvaRequestEnabled(builder.get(typed))
+    }.getOrDefault(false)
     @Suppress("UNCHECKED_CAST")
-    val byteSet = runCatching { builder.set(key as CaptureRequest.Key<ByteArray>, byteArrayOf(1)) }
-    if (byteSet.isFailure) {
-        @Suppress("UNCHECKED_CAST")
-        runCatching { builder.set(key as CaptureRequest.Key<IntArray>, intArrayOf(1)) }
-    }
+    return writeAndCheck(key as CaptureRequest.Key<ByteArray>, byteArrayOf(1)) ||
+        writeAndCheck(key as CaptureRequest.Key<IntArray>, intArrayOf(1))
 }
 
 /**
@@ -1115,6 +1087,8 @@ internal fun Camera2PreviewEngine.previewCaptureCallback(
     // against the argument dropped every HFR result and a GPU HFR preview never "started".
     val armedSession = session
     val armedAnchors = directRecorderAnchors
+    // The previous repeating request can still deliver frames after a new WB preparation starts.
+    val armedWbToken = recordingWbToken
     // Constrained high-speed bursts report every frame (240/s), and a RAW video session at 90 or 120 fps nearly as
     // many; the full per-result work below runs on about one per preview period so the camera executor, which also
     // carries the analysis delivery and the RAW take's results, does not fall behind.
@@ -1164,9 +1138,12 @@ internal fun Camera2PreviewEngine.previewCaptureCallback(
                 // Kept per result even in high-speed: the effective rate needs every timestamp, and the one-shot
                 // trigger reports match a tagged request's own result and return at once when none is pending.
                 updateEffectiveFps(sensorTimestamp)
+                // Focus holds and pulls must start at the last result, not the 500 ms HUD sample.
+                val focusDistance = result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE)
+                lastReportedFocusDiopters = reportedFocusPosition(focusDistance, descriptor?.minimumFocusDistance)
                 reportTapFocusResult(request, result)
                 reportAfLockResult(request, result)
-                reportRecordingWhiteBalance(request, result)
+                if (armedWbToken == recordingWbToken) reportRecordingWhiteBalance(request, result)
                 // Every result of a regular session is audited, coalesced or not: the audit is cheap, and it feeds the
                 // sustained-cadence guard (Strict / Adaptive policy) with the frame-number gaps between delivered results.
                 // Its constrained high-speed count was an artefact (the file had every frame): skipped there, and the
@@ -1180,6 +1157,7 @@ internal fun Camera2PreviewEngine.previewCaptureCallback(
                 driveCadenceGuard(result, sensorTimestamp)
                 reportEffectiveZoom(result)
                 reportActiveLens(result)
+                observeTemporalControls(request, result, sensorTimestamp, lastReportedFocusDiopters)
                 reportLensLockSwitch(result)
                 releaseZoomOverrideIfIdle(result)
                 reportSubjectFraming(request, result)
@@ -1194,9 +1172,7 @@ internal fun Camera2PreviewEngine.previewCaptureCallback(
                             sensorTimestamp,
                             result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY),
                             result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME),
-                            result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE).also {
-                                it?.let { distance -> lastReportedFocusDiopters = distance }
-                            },
+                            focusDistance,
                             result.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE),
                             result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_STATE),
                             if (Build.VERSION.SDK_INT >= 36) {

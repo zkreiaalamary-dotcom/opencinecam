@@ -335,6 +335,19 @@ internal fun AdaptiveCaptureChrome(
             recording = recording,
             onSelect = modeSelection.select,
             onClose = onClose,
+            masterRates = if (choices.any { it.mode == CaptureMode.HLG && it.enabled })
+                state.descriptor?.logProfiles.orEmpty().filter { it.isPuraMaster() }.map { it.fps }.distinct().sorted()
+                else emptyList(),
+            masterLock = state.descriptor?.awbLockSupported == true,
+            onMaster = { rate ->
+                if (!state.structuralSettingsFrozen) {
+                    val updated = settings.forPuraMaster(rate, state.descriptor?.awbLockSupported == true)
+                    onSettingsChanged(updated)
+                    binder?.applySettings(updated)
+                    if (state.selectedMode == CaptureMode.HLG) binder?.selectVideoResolution(3840, 2160, rate)
+                    else binder?.selectMode(CaptureMode.HLG)
+                }
+            },
         )
     }
     val currentPinchState by rememberUpdatedState(state)

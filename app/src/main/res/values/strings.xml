@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">OpenCineCam</string>
+    <string name="app_name">PURA CINEMA</string>
     <string name="camera_permission_title">Camera access required</string>
-    <string name="camera_permission_body">OpenCineCam needs camera access to show the viewfinder and capture local media.</string>
+    <string name="camera_permission_body">PURA CINEMA needs camera access to show the viewfinder and capture local media.</string>
     <string name="grant_camera">Grant camera access</string>
     <string name="capture_tab">Capture</string>
     <string name="media_tab">Media</string>
@@ -176,7 +176,7 @@
     <string name="lens_lock_unavailable">Lens lock is not available here; the camera switches lenses on its own.</string>
     <string name="recording_channel">Recording</string>
     <string name="recording_channel_summary">Visible recording status and stop action</string>
-    <string name="recording_notification_title">OpenCineCam recording</string>
+    <string name="recording_notification_title">PURA CINEMA recording</string>
     <string name="recording_notification_body">Recording continues in the background</string>
     <string name="stop_recording">Stop recording</string>
     <string name="zoom_rocker">Zoom rocker</string>

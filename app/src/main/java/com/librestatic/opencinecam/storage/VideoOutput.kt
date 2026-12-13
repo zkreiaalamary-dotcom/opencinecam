@@ -58,9 +58,10 @@ class VideoOutput private constructor(
     // The flusher syncs its own duplicate about once a second (a pulled drive loses the last second, not the file);
     // it is dropped before the file is published or renamed.
     private val driveFlush = DriveWriteFlusher.shared.add(uri, descriptor)
-    // PLAN-072: a GPU-pipeline take on a drive keeps a side index so a pull that loses the moov can be repaired. The
+    // Direct and GPU takes keep a side index so an interruption that loses the moov can be repaired. The
     // writer closes with the descriptor; the file stays until the journal resolves the take (RecordingCaptureRecovery).
     private var takeIndex: TakeIndexListener? = null
+    private var repairedContainer: Mp4RebuildResult.Rebuilt? = null
     private val transaction = PendingOutputTransaction(uri, {
         try { takeIndex?.close() } finally {
             try { driveFlush?.close() } finally {
@@ -71,13 +72,13 @@ class VideoOutput private constructor(
     }, ::deleteOwned)
 
     /**
-     * What the GPU pipeline reports its muxer samples to, or null off a drive (a phone take has no use for an index)
-     * and once the descriptor is retired. The index file is created with the first track, so a route that ignores the
+     * What the direct and GPU pipelines report muxer samples to, or null once the descriptor is
+     * retired. The index file is created with the first track, so a route that ignores the
      * listener (MediaRecorder) leaves none.
      */
     @Synchronized
     internal fun sampleListener(): EncodedSampleListener? {
-        if (driveFlush == null || descriptorRetired) return null
+        if (descriptorRetired) return null
         return takeIndex ?: TakeIndexFiles(context).let { files ->
             TakeIndexListener(files.fileOf(recoveryGroup.id), files::ensureFolder)
         }.also { takeIndex = it }
@@ -172,6 +173,16 @@ class VideoOutput private constructor(
         }
         retainedBytes = true
         recoveryMember.keepBytes()
+        // This runs on the storage worker after all native writers retired. Avoid reopening a USB drive
+        // here: a disconnected drive is handled at remount. A failed repair never revokes the original.
+        if (!muxerFinalized && uri.authority == MediaStore.AUTHORITY && takeIndex != null && repairedContainer == null) {
+            takeIndex?.close()
+            try {
+                repairedContainer = TakeIndexFiles(context).repair(context.contentResolver, recoveryGroup.id, uri)
+            } catch (problem: Exception) {
+                android.util.Log.w("VideoOutput", "Interrupted MP4 could not be rebuilt; retaining the take", problem)
+            }
+        }
         incompleteReasons = reasons
         incompleteMuxerFinalized = muxerFinalized
         incompleteBytes = bytes
@@ -251,7 +262,8 @@ class VideoOutput private constructor(
                 .put("productionSlate", JSONObject(productionSlateJson(slate).toString()))
                 .put("videoUri", uri.toString()).put("bundleId", recoveryGroup.id).toString(2)
         } ?: sidecarJson
-        val published = if (incomplete != null) IncompleteTake.mark(metadata, incomplete) else metadata
+        val published = if (incomplete != null) IncompleteTake.mark(metadata, incomplete,
+            extra = moovRebuiltFields(repairedContainer)) else metadata
         published?.let { writePendingSidecar(it, timingSidecar || sidecarJson == null, videoName) }
         // Before the clip sidecar, so its motion block knows whether the log was attached.
         attachMotionLogRow(videoName)
@@ -383,11 +395,14 @@ class VideoOutput private constructor(
             return
         }
         try {
-            val json = provider.build(ClipSidecarPrepareContext(
+            val original = provider.build(ClipSidecarPrepareContext(
                 recordingId = recoveryGroup.id, videoName = videoName, metadataName = metadataName,
                 fileVerified = fileVerified, fileVerifiedDetail = fileVerifiedDetail, incompleteReasons = incomplete,
                 motion = motionSummary?.let { clipMotion(it, motionLogName) },
             )) ?: return
+            val json = if (incomplete != null && repairedContainer != null) {
+                IncompleteTake.mark(original, incomplete, extra = moovRebuiltFields(repairedContainer))
+            } else original
             val clip = clipSidecarUri ?: recoveryMember.insertClipSidecar(clipSidecarName(videoName))
             clipSidecarUri = clip
             try {

@@ -13,4 +13,7 @@
     <string name="research_lab_exporting">Exporting evidence…</string>
     <string name="research_lab_exported">Evidence ZIP saved.</string>
     <string name="research_lab_no_evidence">Run at least one experiment before exporting evidence.</string>
+    <string name="research_pura_direct">Test direct 4K HLG</string>
+    <string name="research_pura_description">Use a steady, well-lit scene with a moving marker. Compare silent 30 and 60 fps clips at different bitrates, then repeat stable settings for 30 seconds.</string>
+    <string name="research_pura_soak">Add 5 minutes per stable rate (about 9 GB at full targets)</string>
 </resources>

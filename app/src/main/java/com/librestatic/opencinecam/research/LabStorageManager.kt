@@ -234,6 +234,10 @@ internal object LabStorageManager {
     }
 
     fun estimateAttemptBytes(case: LabCase): Long {
+        if (case.isPuraDirect()) {
+            // Include VBR headroom, startup and metadata before opening either camera or descriptor.
+            return case.scaledBps().toLong() / 8L * (case.windowSeconds() + 3L) * 5L / 4L + 8_000_000L
+        }
         val durationSec = if (case.longer) 35L else 8L
         val rawBitrateBps = when (case.path) {
             LabPath.RAW_CAMERA, LabPath.RAW_NATIVE -> (case.width.toLong() * case.height * 12L / 8L) * case.fps.coerceAtLeast(1)

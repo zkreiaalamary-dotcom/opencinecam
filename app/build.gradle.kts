@@ -16,8 +16,8 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.librestatic.opencinecam"
-        manifestPlaceholders["appLabel"] = "OpenCineCam"
+        applicationId = if (researchLab) "com.librestatic.opencinecam.puralab" else "com.librestatic.opencinecam.pura"
+        manifestPlaceholders["appLabel"] = if (researchLab) "PURA CINEMA Lab" else "PURA CINEMA"
         minSdk = 29
         targetSdk = 37
         // -Popencinecam.versionCode wins; CI derives it from the run number plus an offset
@@ -27,8 +27,8 @@ android {
             ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.let {
                 it + (providers.gradleProperty("opencinecam.versionCodeOffset").orNull?.toInt() ?: 100)
             }
-            ?: 122
-        versionName = "2.0.1"
+            ?: 123
+        versionName = "2.1.0-r2"
         resValue("string", "research_lab_revision",
             providers.environmentVariable("GITHUB_SHA").orNull?.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: "local-unknown")
 
@@ -46,12 +46,14 @@ android {
             ndk {
                 abiFilters += listOf("arm64-v8a", "x86_64")
             }
-            applicationIdSuffix = if (researchLab) ".researchlab" else ".debug"
             versionNameSuffix = if (researchLab) "-research" else "-debug"
-            if (researchLab) manifestPlaceholders["appLabel"] = "OpenCineCam Lab"
         }
         release {
-            isMinifyEnabled = true
+            // Local field builds keep release runtime behaviour without unqualified R8 rewrites.
+            isMinifyEnabled = providers.gradleProperty("pura.field").orNull != "true"
+            if (providers.gradleProperty("pura.field").orNull == "true") {
+                signingConfig = signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -117,7 +119,7 @@ tasks.withType<Test>().configureEach {
     }
     // Compose Driver is built for Java 21; the build itself stays on the JDK 17 that CI uses.
     providers.gradleProperty("composeDriver.javaHome").orNull?.let {
-        executable = "$it/bin/java"
+        executable = if (File.separatorChar == '\\') "$it/bin/java.exe" else "$it/bin/java"
         // Robolectric reaches into FileDescriptor internals and loads its native graphics runtime.
         jvmArgs(
             "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
@@ -142,7 +144,7 @@ val verifyThirdPartyLicenses by tasks.registering(Exec::class) {
     description = "Verifies the bundled license catalog against releaseRuntimeClasspath."
     workingDir(rootProject.projectDir)
     commandLine(
-        "python3",
+        providers.environmentVariable("OCC_BUILD_PYTHON").orElse("python3").get(),
         "tools/generate_third_party_licenses.py",
         "--lockfile",
         "app/gradle.lockfile",

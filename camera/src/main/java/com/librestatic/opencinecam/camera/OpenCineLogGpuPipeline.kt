@@ -202,6 +202,8 @@ data class OpenCineLogRecordingEvidence(
     val lensCorrection: LensCorrectionEvidence? = null,
     /** The per-frame exposure gain the take could apply ([setExposureCompensation]); null when off. */
     val exposureCompensation: ExposureCompensationEvidence? = null,
+    /** Direct camera-to-encoder path only. No EGL raster is used for its recording surface. */
+    val directCapture: DirectCaptureReport? = null,
 )
 
 internal data class OpenCineLogPreviewGeometry(

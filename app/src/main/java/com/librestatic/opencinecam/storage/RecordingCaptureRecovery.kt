@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 private val recordingRecoveryLock = Any()
 // IDs only: the registry must not retain a service/context. A process restart starts empty.
 private val liveRecordingGroups = mutableSetOf<String>()
-// Drive RAW takes a recovery pass is repairing outside the lock: no other pass, and no eviction, touches their entries.
+// Drive and indexed phone takes a recovery pass is repairing outside the lock: no other pass touches their entries.
 private val repairingRecordingGroups = mutableSetOf<String>()
 // The live takes that record to a drive, a subset of liveRecordingGroups. While one records no drive RAW take is scanned:
 // the scan reads a whole take, and on the drive being written those reads can push a RAW take's ring past its limit.
@@ -95,7 +95,7 @@ internal class RecordingCaptureRecovery(context: Context, mounted: ((String) -> 
     private val mounted: (String) -> Boolean = mounted ?: { volume -> volumeMounted(this.context, volume) }
     private val mediaStore = MediaStoreRecordingRows(this.context)
     private val sidecarBackups = FileRecoveredSidecarBackups(File(this.context.noBackupFilesDir, "recovered-sidecars"))
-    /** PLAN-072: the side index of a drive take, kept for recovery's moov rebuild until the entry is resolved. */
+    /** The side index of an encoded take, kept for recovery's moov rebuild until the entry is resolved. */
     private val takeIndexes = TakeIndexFiles(this.context)
     /** The motion spools of interrupted video takes: rendered and attached to the take recovery keeps, deleted once it is resolved. */
     private val motionLogs = MotionRecoveryFiles(this.context)
@@ -258,7 +258,7 @@ internal class RecordingCaptureRecovery(context: Context, mounted: ((String) -> 
      * is skipped and kept ([RecordingRecoveryReport.deferredGroups]); calling this again once the drive is back (a mount
      * event) retries it. Cheap when nothing is journalled: one SQLite read.
      *
-     * Phone entries are decided under [recordingRecoveryLock]. A drive entry is only marked repairing under it, then
+     * Phone entries without an index are decided under [recordingRecoveryLock]. An indexed phone or drive entry is only marked repairing under it, then
      * resolved with the lock released, each journal step taking it again: a drive that stalls, or the scan of a RAW take,
      * which can take minutes for a large take on USB (as [RawVideoRecovery] scans one on the phone), never holds up a take
      * starting on the phone. Meanwhile takes start and stop, and a concurrent pass skips the entry. No caller holds
@@ -303,7 +303,7 @@ internal class RecordingCaptureRecovery(context: Context, mounted: ((String) -> 
                     unresolvedGroups = decided.unresolvedGroups + late.unresolvedGroups, incompleteGroups = decided.incompleteGroups + late.incompleteGroups)
             } else if (awaiting.isNotEmpty()) {
                 decided = decided.copy(deferredGroups = decided.deferredGroups + awaiting.size)
-                android.util.Log.i("RecordingRecovery", "Takes ${awaiting.joinToString()} wait for their motion logs to render")
+                android.util.Log.i("RecordingRecovery", "Takes ${awaiting.joinToString()} wait for background recovery")
                 onMotionRenderDue?.invoke()
             }
             var rawPublished = 0; var rawDeleted = 0; var unresolved = 0; var waiting = 0
@@ -314,7 +314,12 @@ internal class RecordingCaptureRecovery(context: Context, mounted: ((String) -> 
             claims.forEach { record ->
                 var outcome: DriveRecovery? = null
                 try {
-                    outcome = recoverDriveTake(journal, record, repairs)
+                    outcome = if (record.tree == null) {
+                        // A failed phone recording can be gigabytes long. Never scan it under the
+                        // global journal lock or in the synchronous pass at the start of a new take.
+                        if (motionLogs.awaitsRender(record.id)) motionLogs.render(record.id)
+                        recoverEncodedTake(journal, record.id, phoneRows)
+                    } else recoverDriveTake(journal, record, repairs)
                     when (outcome) {
                         DriveRecovery.DEFERRED -> deferred++
                         DriveRecovery.INCOMPLETE -> incomplete++
@@ -404,12 +409,19 @@ internal class RecordingCaptureRecovery(context: Context, mounted: ((String) -> 
             try {
                 requireId(id); check(record.type == Cursor.FIELD_TYPE_INTEGER && record.state in 0L..1L)
                 if (key(id) !in liveRecordingGroups && key(id) !in repairingRecordingGroups) {
-                    if (record.state == 1L) { db.delete("captures", "id = ? AND committed = 1", arrayOf(id)); motionLogs.delete(id) }
-                    else if (record.tree == null && phoneRoom && waits(id)) awaiting += id
+                    if (record.state == 1L) {
+                        db.delete("captures", "id = ? AND committed = 1", arrayOf(id))
+                        motionLogs.delete(id)
+                        runCatching { takeIndexes.delete(id) }
+                    } else if (record.tree == null && takeIndexes.fileOf(id).isFile && (claims != null || phoneRoom)) {
+                        if (claims == null) awaiting += id
+                        else { claims += record; repairingRecordingGroups.add(key(id)) }
+                    } else if (record.tree == null && phoneRoom && waits(id)) awaiting += id
                     else if (record.tree == null) {
                         val journal = HeldJournal(db)
                         if (publishIncomplete(journal, id, phoneRows) > 0) incomplete++
                         else { discardRows(journal, id, phoneRows); discarded++ }
+                        runCatching { takeIndexes.delete(id) }
                         motionLogs.delete(id)
                     } else if (claims == null) deferred++
                     else { claims += record; repairingRecordingGroups.add(key(id)) }
@@ -471,13 +483,18 @@ internal class RecordingCaptureRecovery(context: Context, mounted: ((String) -> 
                 DriveRecovery.COMMITTED
             }
             else -> store.rawOutput()?.let { raw -> repairs += RawRepair(record.id, store, raw); DriveRecovery.RAW_REPAIR }
-                ?: if (publishIncomplete(journal, record.id, store, rebuildDriveMoov(record.id, store)) > 0) DriveRecovery.INCOMPLETE
-                else { discardRows(journal, record.id, store); DriveRecovery.DISCARDED }
+                ?: recoverEncodedTake(journal, record.id, store)
         }
     }
 
+    private fun recoverEncodedTake(journal: JournalAccess, id: String, store: RecordingRowStore): DriveRecovery {
+        if (publishIncomplete(journal, id, store, rebuildMoov(id, store)) > 0) return DriveRecovery.INCOMPLETE
+        discardRows(journal, id, store)
+        return DriveRecovery.DISCARDED
+    }
+
     /**
-     * PLAN-072: a pulled drive leaves an MP4 whose `moov` was never written. With the take's side index
+     * A process death or pulled drive may leave an MP4 whose `moov` was never written. With the take's side index
      * ([TakeSampleIndexWriter]) the file is repaired in place ([Mp4MoovRebuilder]) before it is published as incomplete,
      * keyed by the row's uri for [recoverIncompleteTake]. The MP4 is opened registered with [DriveDescriptors] (ADR-0037),
      * so a drive that leaves again ends the repair with an I/O error. No index, or a repair that failed, changes nothing:
@@ -485,31 +502,22 @@ internal class RecordingCaptureRecovery(context: Context, mounted: ((String) -> 
      * A rebuild leaves a receipt next to the index ([TakeIndexFiles.writeReceipt]): when the publication after it fails,
      * the retry finds the moov in place and reports the rebuild from the receipt, so the sidecar still says what was done.
      */
-    private fun rebuildDriveMoov(id: String, store: SafRecordingRows): Map<String, Mp4RebuildResult.Rebuilt> {
-        val index = readTakeSampleIndex(takeIndexes.fileOf(id)) ?: return emptyMap()
-        val mp4 = store.recovered(id).firstOrNull { it.root == "DCIM" && it.bytes != 0L } ?: return emptyMap()
-        val result = try {
-            val mark = DriveDescriptors.releaseMark(mp4.handle)
-            requireNotNull(resolver.openFileDescriptor(mp4.handle, "rw")) { "Recording video could not be opened" }.useOnDrive(mp4.handle, mark) { descriptor ->
-                DuplexFileChannel.open(descriptor.fileDescriptor).use { channel -> Mp4MoovRebuilder.rebuildMoov(FileChannelMp4Access(channel), index) }
-            }
+    private fun rebuildMoov(id: String, store: RecordingRowStore): Map<String, Mp4RebuildResult.Rebuilt> {
+        if (!takeIndexes.fileOf(id).isFile) return emptyMap()
+        // The index describes one video. Never guess which file to alter when the namespace is ambiguous.
+        val mp4 = store.recovered(id).singleOrNull { it.root == "DCIM" }?.takeIf {
+            it.bytes != 0L && it.name.endsWith(".mp4", ignoreCase = true)
+        } ?: return emptyMap()
+        val rebuilt = try {
+            takeIndexes.repair(resolver, id, mp4.handle)
         } catch (failure: java.io.IOException) {
             // A drive that stopped answering is retried on its next mount; one that answers keeps the take as it is.
-            if (!store.reachable()) throw failure
+            if (store is SafRecordingRows && !store.reachable()) throw failure
             android.util.Log.w("RecordingRecovery", "Take $id: the moov rebuild failed", failure)
             return emptyMap()
         } catch (failure: Exception) {
             android.util.Log.w("RecordingRecovery", "Take $id: the moov rebuild failed", failure)
             return emptyMap()
-        }
-        android.util.Log.i("RecordingRecovery", "Take $id: moov rebuild $result")
-        val rebuilt = when (result) {
-            is Mp4RebuildResult.Rebuilt -> result.also { rebuilt ->
-                runCatching { takeIndexes.writeReceipt(id, mp4.uri, rebuilt) }
-                    .onFailure { android.util.Log.w("RecordingRecovery", "Take $id: the rebuild receipt could not be kept", it) }
-            }
-            Mp4RebuildResult.NotNeeded -> takeIndexes.readReceipt(id, mp4.uri)
-            is Mp4RebuildResult.Failed -> null
         }
         return if (rebuilt != null) mapOf(mp4.uri to rebuilt) else emptyMap()
     }
@@ -698,7 +706,7 @@ internal class RecordingCaptureRecovery(context: Context, mounted: ((String) -> 
          */
         @Volatile internal var onDriveTakeReleased: (() -> Unit)? = null
         /**
-         * Called when a take-start pass left an interrupted phone take waiting for its motion log ([start]): the owner
+         * Called when a take-start pass left an interrupted phone take waiting for its motion log or MP4 index ([start]): the owner
          * queues a [recover] pass, which renders the log and resolves the take without leaving it waiting again. Runs
          * on the starting take's thread, the main one, so it must only hand the pass to another thread.
          */

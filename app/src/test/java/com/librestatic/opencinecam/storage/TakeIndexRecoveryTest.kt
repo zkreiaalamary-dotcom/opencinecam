@@ -171,6 +171,56 @@ class TakeIndexRecoveryTest {
 
     // ---- recovery -----------------------------------------------------------------------------------------------------
 
+    @Test fun firstPictureIsIndexedEvenIfTheProcessDiesBeforeThePeriodicFlush() {
+        val file = temp.newFile("early.ocix")
+        TakeIndexListener(file, ensureFolder = {}, nanoTime = { 100L }).use { listener ->
+            listener.onTrack(true, format(), 90)
+            listener.onSample(true, 800, 0L, 1)
+            val frame = requireNotNull(readTakeSampleIndex(file)).samplesOf(TrackKind.VIDEO).single()
+            assertTrue(frame.isKeyFrame)
+            assertEquals(800, frame.size)
+        }
+    }
+
+    @Test fun interruptedPhoneTakeIsRepairedByBackgroundPassAndKeptIncomplete() {
+        // A NULL tree selects the actual phone journal path. Robolectric has no MediaStore volume,
+        // so the backing rows use the same fake documents provider as MotionLogRecoveryTest.
+        journal().recover()
+        val id = UUID.randomUUID().toString()
+        database { it.execSQL("INSERT INTO captures(id, committed) VALUES(?, 0)", arrayOf(id)) }
+        val take = takeWithoutMoov()
+        var folder: Uri? = null
+        val rows = SafRecordingRows(context, tree, null) { folder = it }
+        write(rows.insert(id, "DCIM", "A001.mp4", "video/mp4"), take.file)
+        write(rows.insert(id, "Download", "A001.timing.json", "application/json"), "{}".toByteArray())
+        writeIndex(id, take)
+        val recovery = journal().also { it.phoneRows = SafRecordingRows(context, tree, checkNotNull(folder)) { error("no new folder") } }
+        val interrupted = File(takeDir(), "A001.mp4")
+        val previous = RecordingCaptureRecovery.onMotionRenderDue
+        var scheduled = 0
+        try {
+            RecordingCaptureRecovery.onMotionRenderDue = { scheduled++ }
+            val next = recovery.start(destination)
+            next.relinquish()
+            assertEquals(1, scheduled)
+            assertArrayEquals(take.file, interrupted.readBytes())
+            assertTrue(indexes.fileOf(id).exists())
+        } finally {
+            RecordingCaptureRecovery.onMotionRenderDue = previous
+        }
+        assertEquals(1, recovery.recover().incompleteGroups)
+        val repaired = interrupted.readBytes()
+        assertTrue(hasMoov(repaired))
+        val payload = 24 + 3325 + 16
+        assertArrayEquals(take.file.copyOfRange(payload, take.file.size), repaired.copyOfRange(payload, take.file.size))
+        val sidecar = File(takeDir(), "A001.timing.json").readText()
+        assertEquals(listOf(IncompleteTake.PROCESS_DEATH), IncompleteTake.reasonsOf(sidecar))
+        assertTrue(sidecar.contains("\"moovRebuilt\": true"))
+        assertFalse(indexes.fileOf(id).exists())
+        assertEquals(0, recovery.recover().incompleteGroups)
+        assertArrayEquals(repaired, interrupted.readBytes())
+    }
+
     @Test fun aTakeWithoutAMoovIsRebuiltPublishedAndItsIndexDeleted() {
         val take = takeWithoutMoov()
         val id = interrupted(take.file, IncompleteTake.DRIVE_DISCONNECTED)

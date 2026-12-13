@@ -15,6 +15,7 @@ import android.util.Size
 import com.librestatic.opencinecam.camera.Camera2CameraDescriptor
 import com.librestatic.opencinecam.camera.Camera2LogProfile
 import com.librestatic.opencinecam.camera.Camera2VideoProfile
+import com.librestatic.opencinecam.camera.OpenCineLogGpuPipeline
 import com.librestatic.opencinecam.camera.OpenCineLogSourcePath
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,6 +30,17 @@ internal class LabProfiles(private val manager: CameraManager, val descriptor: C
     private val rawSizes = runCatching { map.getOutputSizes(ImageFormat.RAW10).orEmpty().toList() }.getOrDefault(emptyList())
     private val dynamicRangeDiscovery = LabApiCompat.discoverDynamicRange(caps)
     private val hlgAdvertised = dynamicRangeDiscovery.hlg10Advertised
+
+    fun puraCampaign(soak: Boolean): LabPuraCampaign {
+        val limits = descriptor.logProfiles.mapNotNull { profile ->
+            if (!profile.huaweiCuvaHdr || profile.constrainedHighSpeed || profile.size != Size(3840, 2160) ||
+                profile.fps !in setOf(30, 60)
+            ) return@mapNotNull null
+            val codec = OpenCineLogGpuPipeline.findEncoder(profile.size, profile.fps) ?: return@mapNotNull null
+            profile.fps to codec.maxBitrateBps
+        }.toMap()
+        return LabPuraCampaign(id, limits, soak)
+    }
 
     fun cases(): List<LabCase> {
         val controls = listOf(Size(1920, 1080), Size(3840, 2160))
@@ -181,7 +193,7 @@ internal class LabProfiles(private val manager: CameraManager, val descriptor: C
                     }),
                     "logProfiles" to JSONArray(camera.logProfiles.map {
                         json("size" to it.size.toString(), "fps" to it.fps, "hfr" to it.constrainedHighSpeed,
-                            "source" to it.sourcePath.name, "hdr10" to it.hdr10)
+                            "source" to it.sourcePath.name, "hdr10" to it.hdr10, "huaweiCuvaHdr" to it.huaweiCuvaHdr)
                     }),
                 )
             }),

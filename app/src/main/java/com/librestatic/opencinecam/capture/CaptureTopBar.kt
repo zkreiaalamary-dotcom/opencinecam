@@ -247,13 +247,16 @@ internal fun LogSourceBadge(state: CameraUiState, settings: CameraSettings, modi
     val sourcePath = profile?.sourcePath
     val qualification = ocLogQualificationLabel(profile)?.let { " · $it" }.orEmpty()
     val text = when {
-        state.selectedMode == CaptureMode.HLG -> "HLG · BT.2020 10-BIT · VIEW REC.709"
+        state.selectedMode == CaptureMode.HLG && settings.puraMasterFps > 0 ->
+            stringResource(if (masterReady(state, settings)) R.string.pura_master_badge else R.string.pura_master_check)
+        state.selectedMode == CaptureMode.HLG -> settings.hdrVideoFormat.label + " · BT.2020 · HEVC Main10"
+        profile?.huaweiCuvaHdr == true -> stringResource(R.string.pura_gpu_badge)
         sourcePath == OpenCineLogSourcePath.SDR_BT709_ISP && settings.logViewAssistEnabled ->
             "OCLOG2 HFR · ISP SDR · VIEW ASSIST$qualification"
         sourcePath == OpenCineLogSourcePath.SDR_BT709_ISP ->
             "OCLOG2 HFR · ISP-DERIVED SDR · MAIN10$qualification"
         settings.logViewAssistEnabled -> "OCLOG2 · HLG10 · VIEW ASSIST REC.709$qualification"
-        else -> "OCLOG2 · HLG-DERIVED 10-BIT · FLAT$qualification"
+        else -> "OCLOG2 · HLG · GPU$qualification"
     }
     FitText(
         text,

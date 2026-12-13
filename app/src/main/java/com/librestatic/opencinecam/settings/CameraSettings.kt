@@ -200,6 +200,8 @@ data class CameraSettings(
     /** Structural: changes the recorded OCLog2 code values, so it stays pending during a take. */
     val logGreyReference: OpenCineLogGreyReference = OpenCineLogGreyReference.NATIVE,
     /** Transfer of an HLG-mode take; HDR10 applies only where the profile offers it (see [com.librestatic.opencinecam.camera.Hdr10Video]). Structural, so pending during a take. */
+    /** Only the local Master shortcut sets this. Never accept a GPU fallback for its HLG take. */
+    val puraMasterFps: Int = 0,
     val hdrVideoFormat: HdrVideoFormat = HdrVideoFormat.HLG,
     /** Local-only: whether a runtime failure stops the take (Strict) or degrades with a warning (Adaptive); structural, so pending during a take. */
     val recordingPolicy: PolicyMode = PolicyMode.STRICT,
@@ -596,6 +598,7 @@ class CameraSettingsStore internal constructor(private val preferences: android.
         tapExposureMeteringEnabled = preferences.getBoolean(KEY_TAP_EXPOSURE_METERING, true),
         logViewAssistEnabled = preferences.getBoolean(KEY_LOG_VIEW_ASSIST, false),
         logGreyReference = enumPreference(KEY_LOG_GREY_REFERENCE, OpenCineLogGreyReference.NATIVE),
+        puraMasterFps = preferences.getInt("pura-master-fps", 0).takeIf { it == 30 || it == 60 } ?: 0,
         hdrVideoFormat = enumPreference(KEY_HDR_VIDEO_FORMAT, HdrVideoFormat.HLG),
         recordingPolicy = recordingPolicy,
         modeSelectorStyle = migratedModeSelectorStyle(),
@@ -848,6 +851,7 @@ class CameraSettingsStore internal constructor(private val preferences: android.
             .putBoolean(KEY_TAP_EXPOSURE_METERING, settings.tapExposureMeteringEnabled)
             .putBoolean(KEY_LOG_VIEW_ASSIST, settings.logViewAssistEnabled)
             .putString(KEY_LOG_GREY_REFERENCE, settings.logGreyReference.name)
+            .putInt("pura-master-fps", settings.puraMasterFps)
             .putString(KEY_HDR_VIDEO_FORMAT, settings.hdrVideoFormat.name)
             .putString(KEY_RECORDING_POLICY, settings.recordingPolicy.name)
             .putString(KEY_MODE_SELECTOR_STYLE, settings.modeSelectorStyle.name)

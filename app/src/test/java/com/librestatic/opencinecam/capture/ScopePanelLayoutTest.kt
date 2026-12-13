@@ -13,7 +13,7 @@ import org.junit.Test
 
 class ScopePanelLayoutTest {
     @Test fun tabsFollowTheEnabledScopesInOrder() {
-        assertEquals(listOf(ScopeTab.WAVEFORM, ScopeTab.FALSE_COLOR), enabledScopeTabs(true, false, true, false))
+        assertEquals(listOf(ScopeTab.WAVEFORM, ScopeTab.PARADE, ScopeTab.FALSE_COLOR), enabledScopeTabs(true, false, true, false))
         assertEquals(ScopeTab.entries.toList(), enabledScopeTabs(true, true, true, true))
         assertTrue(enabledScopeTabs(false, false, false, false).isEmpty())
     }

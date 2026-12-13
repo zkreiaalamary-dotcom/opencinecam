@@ -13,10 +13,12 @@ import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Size
+import com.librestatic.opencinecam.camera.AfLockBehavior
 import com.librestatic.opencinecam.camera.Camera2PreviewEngine
 import com.librestatic.opencinecam.camera.HevcSpsInspector
 import com.librestatic.opencinecam.camera.Main10FileChecks
 import com.librestatic.opencinecam.camera.Main10TakeKind
+import com.librestatic.opencinecam.camera.OpenCineLogGpuPipeline
 import com.librestatic.opencinecam.camera.OpenCineLogRecordingEvidence
 import com.librestatic.opencinecam.camera.QualificationStatus
 import com.librestatic.opencinecam.camera.RecordingGeometryCalculator
@@ -35,6 +37,8 @@ internal class LabVideo(
     private val checkBudget: () -> Unit,
 ) {
     fun run(case: LabCase, journal: LabJournal.Attempt): Pair<LabVerdict, String?> {
+        val direct = case.isPuraDirect()
+        var take: OpenCineLogRecordingEvidence? = null
         val signals = LabSignals()
         val engine = Camera2PreviewEngine(context, deviceQuirks = DeviceQuirksProvider.lazy(context), researchObserver = signals)
         val thread = HandlerThread("occ-lab-preview").apply { start() }
@@ -65,6 +69,7 @@ internal class LabVideo(
             }, Handler(thread.looper))
             val log = profiles.logProfile(case)
             val descriptor = profiles.descriptor
+            if (direct) require(log?.huaweiCuvaHdr == true && !log.constrainedHighSpeed)
             engine.startPreview(
                 descriptor = descriptor, surface = sink.surface, displayRotationDegrees = 0, listener = signals,
                 openCineLog = log != null, logProfile = log, targetFps = case.fps, gpuPreview = log == null,
@@ -84,7 +89,30 @@ internal class LabVideo(
                 sourceSize = size, sensorOrientationDegrees = descriptor.sensorOrientation,
                 deviceOrientationDegrees = 0, lensFacing = descriptor.lensFacing, mode = RecordingGeometryMode.NATIVE_RASTER,
             )
-            val bitrate = 20_000_000
+            val bitrate = if (direct) case.referenceBps() else 20_000_000
+            if (direct) {
+                val codec = requireNotNull(OpenCineLogGpuPipeline.findEncoder(size, case.fps))
+                val plan = OpenCineLogGpuPipeline.resolveBitratePlan(bitrate, case.fps, codec.maxBitrateBps, null)
+                journal.notice(json(
+                    "event" to "cuva_control", "windowSeconds" to case.windowSeconds(), "codec" to codec.codecName,
+                    "targetAt30Fps" to bitrate, "scaledBps" to plan.computedScaledBps,
+                    "plannedBps" to plan.sentToCodecBps, "codecMaxBps" to codec.maxBitrateBps,
+                    "aeHoldRequested" to descriptor.aeLockSupported, "afHoldRequested" to descriptor.afLockSupported,
+                    "awbHoldRequested" to descriptor.awbLockSupported,
+                ))
+                await(signals, journal, 1_500, "control warmup", finishAtDeadline = true) { false }
+                if (descriptor.aeLockSupported) engine.setAeLock(true)
+                if (descriptor.afLockSupported) engine.setAfLock(true, AfLockBehavior.FREEZE_CURRENT)
+                if (descriptor.awbLockSupported) {
+                    val wb = java.util.concurrent.CompletableFuture<com.librestatic.opencinecam.camera.RecordingWhiteBalanceResult>()
+                    engine.prepareRecordingWhiteBalance { wb.complete(it) }
+                    await(signals, journal, 4_000, "white balance hold") { wb.isDone }
+                    val result = wb.get()
+                    journal.notice(json("event" to "cuva_wb_preflight", "status" to result.status.name, "failure" to result.failure))
+                    if (!result.ready) return LabVerdict.REVIEW to "White balance could not be held for this controlled comparison."
+                }
+                await(signals, journal, 400, "hold settling", finishAtDeadline = true) { false }
+            }
             journal.notice(json("event" to "encoder_requested", "bitrate" to bitrate, "audio" to false,
                 "geometry" to RecordingGeometryMode.NATIVE_RASTER.name, "sourcePath" to log?.sourcePath?.name,
                 "sourceRequestedDynamicRange" to log?.sourcePath?.dynamicRange,
@@ -94,7 +122,8 @@ internal class LabVideo(
                 val accepted = if (log != null) {
                     engine.startOpenCineLogVideo(output, geometry, bitrate,
                         hlgOutput = case.path == LabPath.HLG || case.path == LabPath.HDR10,
-                        hdr10Output = case.path == LabPath.HDR10, sampleListener = signals)
+                        hdr10Output = case.path == LabPath.HDR10, sampleListener = signals,
+                        requireDirectMasterFps = if (case.isPuraDirect()) case.fps else 0)
                 } else {
                     engine.startVideo(output, audio = null, recordingGeometry = geometry, videoBitrate = bitrate,
                         videoCodec = if (case.path == LabPath.HEVC) VideoCodecPreference.HEVC else VideoCodecPreference.H264,
@@ -103,7 +132,7 @@ internal class LabVideo(
                 signals.drain(journal)
                 check(accepted) { signals.failure ?: "Production recorder rejected start." }
                 await(signals, journal, START_TIMEOUT_MS, "recorder start") { signals.started }
-                val duration = if (case.longer) 10_000L else 4_000L
+                val duration = if (direct) case.windowSeconds() * 1_000L else if (case.longer) 10_000L else 4_000L
                 try {
                     await(signals, journal, duration, "recording", finishAtDeadline = true) { signals.stopped != null }
                 } finally {
@@ -118,8 +147,8 @@ internal class LabVideo(
                     "failedCaptures" to audit?.failedCaptures, "cadenceOutliers" to audit?.cadenceOutliers,
                     "maxFrameDeltaUs" to audit?.maxFrameDeltaUs))
             }
-            val evidence = engine.consumeLastOpenCineLogEvidence()
-            evidence?.let { journal.notice(it.toResearchJson()) }
+            take = engine.consumeLastOpenCineLogEvidence()
+            take?.let { journal.notice(it.toResearchJson()) }
         } finally {
             try {
                 engine.closeAsync().get(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -133,7 +162,7 @@ internal class LabVideo(
                 thread.join(STOP_TIMEOUT_MS)
             }
         }
-        return inspectClip(case, journal)
+        return inspectClip(case, journal, take)
     }
 
     private fun await(
@@ -168,11 +197,13 @@ internal class LabVideo(
 internal class LabRetirementFailure(cause: Exception) : Exception("Camera or encoder retirement could not be verified.", cause)
 
 private fun OpenCineLogRecordingEvidence.toResearchJson() = json(
-    "event" to "production_gpu_evidence", "sourcePath" to sourcePath.name,
+    "event" to (if (sourceSurface == "DIRECT_SURFACE_0x324") "production_direct_evidence" else "production_gpu_evidence"),
+    "sourcePath" to sourcePath.name,
     "sourceSurface" to sourceSurface, "sourceDataSpace" to sourceDataSpace,
     "sourceDataSpaceMismatchedFrames" to sourceDataSpaceMismatchedFrames,
     "unexpectedSourceDataSpace" to unexpectedSourceDataSpace, "sourcePrecisionDescription" to sourcePrecision,
-    "effectiveSourcePrecision" to "UNKNOWN", "eglRenderTargetBits" to eglRenderTargetBits,
+    "effectiveSourcePrecision" to "UNKNOWN",
+    "eglRenderTargetBits" to eglRenderTargetBits.takeUnless { sourceSurface == "DIRECT_SURFACE_0x324" },
     "sourceYcbcrConversion" to ycbcrConversion, "curve" to curve, "shaderSha256" to transformSha256,
     "codecName" to codecName, "codecMime" to codecMime, "codecProfile" to codecProfile,
     "encoderVuiTransfer" to encoderVuiTransfer, "containerVuiTransfer" to containerVuiTransfer,
@@ -182,7 +213,11 @@ private fun OpenCineLogRecordingEvidence.toResearchJson() = json(
     "sceneGain" to sceneGain.toDouble(),
 )
 
-internal fun inspectClip(case: LabCase, journal: LabJournal.Attempt): Pair<LabVerdict, String?> {
+internal fun inspectClip(
+    case: LabCase,
+    journal: LabJournal.Attempt,
+    take: OpenCineLogRecordingEvidence? = null,
+): Pair<LabVerdict, String?> {
     val probe = readClip(journal.clip)
     val format = probe.format
     val mime = format.getString(MediaFormat.KEY_MIME)
@@ -209,7 +244,8 @@ internal fun inspectClip(case: LabCase, journal: LabJournal.Attempt): Pair<LabVe
         LabPath.DIRECT_HEVC_SURFACETEXTURE_360P, LabPath.LOG_REGULAR_4K30, LabPath.LOG_REGULAR_4K60,
         LabPath.GPU_HEVC_4K30, LabPath.GPU_HEVC_4K60,
     )
-    val sourceProvenance = when (case.path) {
+    val directSurface = take?.sourceSurface == "DIRECT_SURFACE_0x324"
+    val sourceProvenance = if (directSurface) "DIRECT_CUVA_HLG" else when (case.path) {
         LabPath.LOG_REGULAR_4K30, LabPath.LOG_REGULAR_4K60 -> "POST_ISP_SDR_LOG"
         LabPath.GPU_HEVC_4K30, LabPath.GPU_HEVC_4K60 -> "POST_ISP_SDR_GPU"
         LabPath.DIRECT_HEVC, LabPath.DIRECT_HEVC_PREVIEW, LabPath.DIRECT_HEVC_SURFACETEXTURE, LabPath.DIRECT_HEVC_SURFACETEXTURE_360P -> "DIRECT_ISP_HEVC"
@@ -233,6 +269,7 @@ internal fun inspectClip(case: LabCase, journal: LabJournal.Attempt): Pair<LabVe
         "colorStandard" to signal.colorStandard, "colorTransfer" to signal.colorTransfer,
         "codedBitDepthFromProfile" to signal.bitDepth, "effectiveSourcePrecision" to "UNKNOWN",
         "sourceProvenance" to sourceProvenance,
+        "colorRange" to format.intOrNull(MediaFormat.KEY_COLOR_RANGE),
         "sps" to spsInfo?.let {
             json(
                 "profileIdc" to it.profileIdc, "tierFlag" to it.tierFlag, "levelIdc" to it.levelIdc,
@@ -263,6 +300,17 @@ internal fun inspectClip(case: LabCase, journal: LabJournal.Attempt): Pair<LabVe
     val decode = inspectDecodedFrames(journal.clip, times)
     journal.notice(json("event" to "decoded_frame_and_clip_hash", "decoder" to decode,
         "clipSha256" to clipSha256(journal.clip), "effectiveSourcePrecision" to "UNKNOWN"))
+    if (case.isPuraDirect()) {
+        LabPuraCampaign.issue(
+            case, cadence, probe.totalSamples, spsInfo, directSurface, take?.encodedFrames,
+            format.intOrNull(MediaFormat.KEY_COLOR_RANGE) == MediaFormat.COLOR_RANGE_LIMITED,
+            main10?.status == QualificationStatus.PASS && mime == MediaFormat.MIMETYPE_VIDEO_HEVC,
+        )?.let { return it }
+        if (issue != null) return LabVerdict.REVIEW to issue
+        if (decode.optString("status") != "DECODED" || decode.optString("contentUniqueness") != "DYNAMIC_CONFIRMED") {
+            return LabVerdict.REVIEW to "No verified temporal difference. Use a moving marker and inspect all frames offline."
+        }
+    }
     if (issue != null) return LabVerdict.MISMATCH to issue
     if (decode.optString("status") != "DECODED") return LabVerdict.MISMATCH to "A decoded frame could not be verified."
     if (decode.optString("geometryScreen").startsWith("REVIEW_") ||

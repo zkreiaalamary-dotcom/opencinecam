@@ -123,6 +123,22 @@ class Mp4MoovRebuilderTest {
 
     private fun tornTail(): ByteArray = i32(1000) + byteArrayOf(0x02, 0x01, 0x80.toByte()) + ByteArray(120) { 7 }
 
+    @Test fun completedContainerDoesNotReadTheIndexOrRewriteAnyBytes() {
+        val take = synthetic(tornTail())
+        val access = MemoryAccess(take.file.copyOf())
+        assertTrue(Mp4MoovRebuilder.rebuildMoov(access, indexFor(take)) is Mp4RebuildResult.Rebuilt)
+        val complete = access.data.copyOf()
+        assertEquals(Mp4RebuildResult.NotNeeded, Mp4MoovRebuilder.rebuildIfMissing(access) { error("unnecessary read") })
+        assertArrayEquals(complete, access.data)
+    }
+
+    @Test fun missingIndexPreservesEveryByteOfTheInterruptedTake() {
+        val take = synthetic(tornTail())
+        val access = MemoryAccess(take.file.copyOf())
+        assertTrue(Mp4MoovRebuilder.rebuildIfMissing(access) { null } is Mp4RebuildResult.Failed)
+        assertArrayEquals(take.file, access.data)
+    }
+
     private fun indexFor(s: Synthetic, avc: Boolean = false, bFrames: Boolean = false, audio: Boolean = true, extraVideo: Int = 0): TakeSampleIndex {
         val keyAus = setOf(0, 4, 7)
         val ptsSeq = if (bFrames) longArrayOf(0, 100_000, 33_333, 66_666, 133_333, 233_333, 166_666, 200_000, 266_666, 300_000) else LongArray(10) { it * 33_333L }
@@ -638,7 +654,7 @@ class Mp4MoovRebuilderTest {
     @Test fun fileChannelAccessReadsWritesAndRebuilds() {
         val s = synthetic(tornTail())
         val expected = rebuild(s, indexFor(s)).first.data
-        val file = File.createTempFile("channel", ".mp4", File(System.getProperty("user.home"), ".cache/claude-tmp/libremagic").apply { mkdirs() })
+        val file = File.createTempFile("channel", ".mp4", scratch())
         try {
             file.writeBytes(s.file)
             java.io.RandomAccessFile(file, "rw").use { raf ->
@@ -662,7 +678,7 @@ class Mp4MoovRebuilderTest {
         }
     }
 
-    private fun scratch() = File(System.getProperty("user.home"), ".cache/claude-tmp/libremagic").apply { mkdirs() }
+    private fun scratch() = File(System.getProperty("java.io.tmpdir"), "occ-repair-test").apply { mkdirs() }
 
     /**
      * Runs [cmd] with its output in a file, so a process that stalls cannot block the test on a full pipe: the timed
@@ -687,7 +703,7 @@ class Mp4MoovRebuilderTest {
         }
     }
 
-    private fun have(tool: String) = try { run("which", tool).first == 0 } catch (e: Exception) { false }
+    private fun have(tool: String) = try { run(tool, "-version").first == 0 } catch (e: Exception) { false }
 
     private class OriginalTrack(val sizes: List<Int>, val offsets: List<Long>, val ptsUs: List<Long>, val keys: Set<Int>)
 
@@ -744,18 +760,24 @@ class Mp4MoovRebuilderTest {
         return out.toByteArray()
     }
 
-    @Test fun rebuildsARealEncoderFileCutShort() {
+    @Test fun rebuildsARealEncoderFileCutShort() = cutAndRebuild(hlg = false)
+
+    @Test fun rebuiltMain10RetainsHlgTagsAndEveryDecodedPixelOfCompleteFrames() = cutAndRebuild(hlg = true)
+
+    private fun cutAndRebuild(hlg: Boolean) {
         // libx265 defaults give 4-byte length-prefixed HEVC with B-frames (ctts) and prefix SEI, and mono AAC-LC.
         assumeTrue("ffmpeg/ffprobe missing", have("ffmpeg") && have("ffprobe"))
         assumeTrue("libx265 missing", run("ffmpeg", "-hide_banner", "-encoders").second.contains("libx265"))
-        val dir = File(System.getProperty("user.home"), ".cache/claude-tmp/libremagic").apply { mkdirs() }
+        val dir = scratch()
         val src = File.createTempFile("fixture", ".mp4", dir)
         val out = File.createTempFile("fixture-rebuilt", ".mp4", dir)
         try {
+            val profile = if (hlg) ":bframes=0:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc" else ""
             val (code, log) = run(
                 "ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=2",
                 "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-ac", "1",
-                "-c:v", "libx265", "-x265-params", "keyint=15:min-keyint=15:log-level=error", "-pix_fmt", "yuv420p", "-tag:v", "hvc1",
+                "-c:v", "libx265", "-x265-params", "keyint=15:min-keyint=15:log-level=error:pools=2$profile",
+                "-pix_fmt", if (hlg) "yuv420p10le" else "yuv420p", "-tag:v", "hvc1",
                 "-c:a", "aac", "-f", "mp4", src.path,
             )
             assertEquals(log, 0, code)
@@ -769,7 +791,9 @@ class Mp4MoovRebuilderTest {
             val ov = originalTrack(vtrak)
             val oa = originalTrack(atrak)
 
-            val videoInfo = TakeTrackInfo("video/hevc", 320, 240, csd0 = annexBConfig(vtrak))
+            val videoInfo = if (hlg) TakeTrackInfo("video/hevc", 320, 240, csd0 = annexBConfig(vtrak),
+                colorStandard = 6, colorRange = 2, colorTransfer = 7)
+            else TakeTrackInfo("video/hevc", 320, 240, csd0 = annexBConfig(vtrak))
             val audioInfo = TakeTrackInfo("audio/mp4a-latm", sampleRate = 48000, channelCount = 1)
             val index = TakeSampleIndex(
                 mapOf(TrackKind.VIDEO to videoInfo, TrackKind.AUDIO to audioInfo),
@@ -806,9 +830,25 @@ class Mp4MoovRebuilderTest {
 
             out.writeBytes(access.data)
             val decode = run("ffmpeg", "-v", "error", "-i", out.path, "-f", "null", "-")
+            assertEquals(decode.second, 0, decode.first)
             assertEquals(decode.second, "", decode.second.trim())
             val frames = run("ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", out.path)
             assertEquals(completeVideo, frames.second.trim().toInt())
+            if (hlg) {
+                val (status, tags) = run("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", out.path)
+                assertEquals(tags, 0, status)
+                listOf("pix_fmt=yuv420p10le", "color_transfer=arib-std-b67", "color_primaries=bt2020", "color_space=bt2020nc")
+                    .forEach { assertTrue(tags, it in tags) }
+                fun digest(file: File): String {
+                    val (rc, hash) = run("ffmpeg", "-v", "error", "-i", file.path, "-map", "0:v:0",
+                        "-frames:v", completeVideo.toString(), "-fps_mode", "passthrough", "-pix_fmt", "yuv420p10le",
+                        "-f", "hash", "-hash", "sha256", "-")
+                    assertEquals(hash, 0, rc)
+                    assertTrue(hash, hash.startsWith("SHA256="))
+                    return hash.trim()
+                }
+                assertEquals(digest(src), digest(out))
+            }
         } finally {
             src.delete()
             out.delete()

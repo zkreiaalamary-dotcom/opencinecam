@@ -123,6 +123,9 @@ internal fun ResearchLabScreen(cameraId: String?, onBack: () -> Unit) {
         onBack = leave,
         onStart = { controls.start(resume = true) },
         onNew = { controls.start(resume = false) },
+        onDirect = { soak ->
+            controls.start(resume = false, campaignId = if (soak) LabPuraCampaign.SOAK else LabPuraCampaign.QUICK)
+        },
         onStop = controls::stop,
         onExport = { export.launch("OpenCineCam-research.zip") },
         onSelectLimitBytes = controls::setLimitBytes,
@@ -149,7 +152,9 @@ internal fun ResearchLabContent(
     onSelectLimitBytes: ((Long) -> Unit)? = null,
     onSelectManualPowerMode: ((ManualPowerMode) -> Unit)? = null,
     onPruneVerified: (() -> Unit)? = null,
+    onDirect: ((Boolean) -> Unit)? = null,
 ) {
+    var soak by remember { mutableStateOf(false) }
     var confirmPruneOpen by remember { mutableStateOf(false) }
     var confirmNewSessionOpen by remember { mutableStateOf(false) }
     Column(
@@ -164,6 +169,27 @@ internal fun ResearchLabContent(
             modifier = Modifier.testTag("lab-status").semantics { liveRegion = LiveRegionMode.Polite },
             color = MaterialTheme.colorScheme.onSurface,
         )
+        if (!running && onDirect != null && sessionSummary?.hasResumableSession == false) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(stringResource(R.string.research_pura_description), style = MaterialTheme.typography.bodyMedium)
+                    FilterChip(
+                        selected = soak,
+                        enabled = !exporting,
+                        onClick = { soak = !soak },
+                        label = { Text(stringResource(R.string.research_pura_soak)) },
+                        modifier = Modifier.testTag("lab-direct-soak"),
+                    )
+                    Button(onClick = { onDirect(soak) }, enabled = !exporting, modifier = Modifier.testTag("lab-direct")) {
+                        Text(stringResource(R.string.research_pura_direct))
+                    }
+                }
+            }
+        }
         if (progress != null) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -187,9 +213,11 @@ internal fun ResearchLabContent(
                     val hypText = buildString {
                         if (!progress.hypothesis.isNullOrBlank()) {
                             append(progress.hypothesis)
-                            append(" · ")
+                            if (progress.totalHypotheses > 0) append(" · ")
                         }
-                        append("Hypotheses confirmed: ${progress.confirmedHypotheses}/${progress.totalHypotheses}")
+                        if (progress.totalHypotheses > 0) {
+                            append("Hypotheses confirmed: ${progress.confirmedHypotheses}/${progress.totalHypotheses}")
+                        }
                     }
                     Text(
                         hypText,
@@ -491,7 +519,7 @@ private class ResearchLabControls(private val context: android.content.Context, 
         refreshOverview()
     }
 
-    fun start(resume: Boolean) {
+    fun start(resume: Boolean, campaignId: String = "") {
         if (running || exporting) return
         val run = ResearchLaboratory(
             context = context,
@@ -504,7 +532,7 @@ private class ResearchLabControls(private val context: android.content.Context, 
         progress = null
         status = context.getString(R.string.research_lab_preparing)
         worker.execute {
-            val message = runCatching { run.run(resume) }.getOrElse { it.message ?: it.javaClass.simpleName }
+            val message = runCatching { run.run(resume, campaignId) }.getOrElse { it.message ?: it.javaClass.simpleName }
             val snap = loadStorageSnapshot()
             val pow = LabPowerProfile.capture(context)
             val sess = LabJournal.inspectResumableSummary(ResearchLaboratory.evidenceRoot(context))

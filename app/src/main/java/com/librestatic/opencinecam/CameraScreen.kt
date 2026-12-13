@@ -113,9 +113,11 @@ fun CameraRootScreen(splash: SplashHandoff = SplashHandoff(onScreen = false), on
     val cameraAccess = rememberPermissionAccess(Manifest.permission.CAMERA) { permissionGranted = it }
     val onboardingStore = remember(context) { OnboardingStore(context) }
     val navigation = rememberCameraRootNavigation(onboardingStore)
-    var labOpen by rememberSaveable { mutableStateOf(false) }
+    // The separate Lab launcher opens the bench once camera permission is granted. All experiments
+    // still require a visible user action. Back returns to the ordinary capture flow.
+    var labOpen by rememberSaveable { mutableStateOf(context.packageName.endsWith(".puralab")) }
     var labCamera by rememberSaveable { mutableStateOf<String?>(null) }
-    val labBuild = context.packageName.endsWith(".researchlab")
+    val labBuild = context.packageName.endsWith(".puralab")
     if (labBuild && labOpen && permissionGranted) {
         LaunchedEffect(Unit) { onReady() }
         com.librestatic.opencinecam.research.ResearchLabScreen(labCamera) { labOpen = false }

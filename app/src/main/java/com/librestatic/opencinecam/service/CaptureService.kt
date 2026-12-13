@@ -2617,6 +2617,12 @@ class CaptureService : Service() {
                 return capturePrimaryAfterTransfer(audioForThisTake)
             }
             if (current.phase !in setOf(CameraUiPhase.PREVIEWING, CameraUiPhase.SAVED) || transferCapture.get() != null) return false
+            // Fail before white-balance, transfer, audio and file reservations. STOP is never gated.
+            if (current.selectedMode == CaptureMode.HLG && settings.puraMasterFps > 0 &&
+                !com.librestatic.opencinecam.capture.masterReady(current, settings)) {
+                cameraState.update { it.copy(message = getString(R.string.pura_master_blocked)) }
+                return false
+            }
             // Read the publication directly: an IO commit can precede this main runnable
             // while its StateFlow collector is still queued. Health and selection are one snapshot.
             val admissionSelection = recordingLutLibrary?.activeSelections()
@@ -3008,6 +3014,7 @@ class CaptureService : Service() {
                 CaptureMode.LOG, CaptureMode.HLG -> {
                     try {
                         val hlgTake = current.selectedMode == CaptureMode.HLG
+                        val masterRate = if (hlgTake) settings.puraMasterFps else 0
                         stopPreviewAudioMonitor(clearLevels = false)
                         resetAudioOverload()
                         cameraState.value = cameraState.value.copy(audioClipLatched = false, audioInputClipLatched = false, audioRecordedClipLatched = false,
@@ -3119,6 +3126,7 @@ class CaptureService : Service() {
                             recordingLut = frozenRecordingLut(),
                             hlgOutput = hlgTake,
                             hdr10Output = hlgTake && hdrTakeFormat(current) == HdrVideoFormat.HDR10,
+                            requireDirectMasterFps = masterRate,
                             sampleListener = output.sampleListener(),
                         ).also { accepted ->
                             if (!accepted) {

@@ -19,6 +19,7 @@ internal class LabJournal private constructor(
     val directory: File,
     revision: String? = null,
     initialPowerProfile: PowerProfileSnapshot? = null,
+    campaignId: String = "",
 ) {
     private val header = File(directory, "run.json")
     private val complete = File(directory, "summary.json")
@@ -51,6 +52,8 @@ internal class LabJournal private constructor(
         val hist = history()
         val nonStopped = hist.count { it.verdict != LabVerdict.STOPPED }
         if (nonStopped > 0) return true
+        // Preserve the explicitly selected campaign even if the operator pauses during its first clip.
+        if (readJson(header)?.optString("campaign") in setOf(LabPuraCampaign.QUICK, LabPuraCampaign.SOAK)) return true
         return cp != null && cp.schemaVersion >= VERSION && (
             cp.completedKeys.isNotEmpty() ||
                 cp.failedKeys.isNotEmpty() ||
@@ -83,6 +86,7 @@ internal class LabJournal private constructor(
         if (!header.exists()) writeJson(header, json(
             "schemaVersion" to VERSION,
             "sessionId" to directory.name,
+            "campaign" to campaignId,
             "apkSourceRevision" to revision,
             "latestApkSourceRevision" to revision,
             "model" to Build.MODEL,
@@ -409,9 +413,10 @@ internal class LabJournal private constructor(
             root: File,
             revision: String,
             initialPowerProfile: PowerProfileSnapshot? = null,
+            campaignId: String = "",
         ): LabJournal {
             val id = "${System.currentTimeMillis()}-${UUID.randomUUID()}"
-            val journal = LabJournal(File(root, id), revision, initialPowerProfile)
+            val journal = LabJournal(File(root, id), revision, initialPowerProfile, campaignId)
             setActiveSession(root, journal.sessionId)
             return journal
         }

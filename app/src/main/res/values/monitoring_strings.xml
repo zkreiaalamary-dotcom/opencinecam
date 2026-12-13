@@ -3,7 +3,7 @@
     <string name="monitoring_title">Monitoring scopes and overlays</string>
     <string name="monitoring_signal_help">Thresholds use signal-code percentages, not calibrated IRE or sensor exposure. Scopes sample before view assist; monitoring is not baked into saved media.</string>
     <string name="monitoring_source_help">Source color limits apply: ISP YUV is an SDR estimate; SDR and OC-Log2 codes are different domains. These tools do not certify HDR or display color accuracy.</string>
-    <string name="monitoring_waveform">Waveform</string>
+    <string name="monitoring_waveform">Waveform and RGB parade</string>
     <string name="monitoring_vectorscope">Vectorscope</string>
     <string name="monitoring_false_color">False color</string>
     <string name="monitoring_zebra">Zebra highlights (master switch)</string>

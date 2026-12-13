@@ -238,8 +238,17 @@ internal fun Camera2PreviewEngine.reportAfLockResult(request: CaptureRequest, re
     when (result.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE)) {
         android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED -> {
             afLockResultReported = true
-            afLockFrozenDiopters = result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE)
-                ?: lastReportedFocusDiopters ?: 0f
+            val distance = reportedFocusPosition(
+                result.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE),
+                activeDescriptor?.minimumFocusDistance,
+            )
+            if (distance == null) {
+                disableAfLock(notify = true)
+                reapplyRepeating()
+                listener?.onControlRejected("af-lock-no-distance", "Focus confirmed but the lens did not report a valid distance.")
+                return
+            }
+            afLockFrozenDiopters = distance
             afLockState = LockState.LOCKED
             tapAfRegion = null
             afLockScanToken = null

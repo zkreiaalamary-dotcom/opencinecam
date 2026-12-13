@@ -575,6 +575,9 @@ class Camera2PreviewEngine(
             if (field !== value) {
                 pendingPreviewStartedReceipt = null
                 direct10BitDecimatedPreviewSurface = null
+                lastReportedFocusDiopters = null
+                temporalAudit.reset()
+                temporalAuditActive = false
                 // captureDiagnostics() describes the current graph only: null until the new one is audited.
                 latestCaptureDiagnostics = null
             }
@@ -605,6 +608,8 @@ class Camera2PreviewEngine(
     @Volatile internal var routedStillPhysicalId: String? = null
     /** Audit warnings already forwarded for the current graph; cameraExecutor only, so a warning repeating every frame reaches the listener once. */
     internal val forwardedAuditWarnings = HashSet<String>()
+    internal val temporalAudit = TemporalControlAudit()
+    internal var temporalAuditActive = false
     internal var lastActiveLensReport: Pair<Boolean, String?>? = null
     internal var repeatingBuilder: CaptureRequest.Builder? = null
     internal val instantAec = InstantAecMachine()
@@ -736,6 +741,7 @@ class Camera2PreviewEngine(
     internal var requestedFocusCameraId: String? = null
     internal var requestedWhiteBalance: WhiteBalanceSelection = WhiteBalanceSelection.Auto
     internal val recordingWbGate = RecordingWhiteBalanceGate()
+    internal val recordingBalanceWindow = RecordingBalanceWindow()
     internal var recordingWbToken = 0L
     internal var heldRecordingWb: WhiteBalanceSelection? = null
     internal var recordingWbCallback: ((RecordingWhiteBalanceResult) -> Unit)? = null
@@ -2270,7 +2276,11 @@ class Camera2PreviewEngine(
         cameraExecutor.execute {
             if (cameraGeneration != generation || activeDescriptor?.cameraId != descriptor.cameraId || session == null || isHighSpeedSession()) return@execute
             val to = toDiopters.coerceIn(0f, minDistance)
-            val from = (requestedFocusDiopters ?: lastReportedFocusDiopters ?: 0f).takeIf { it.isFinite() }?.coerceIn(0f, minDistance) ?: 0f
+            val from = reportedFocusPosition(requestedFocusDiopters ?: afLockFrozenDiopters ?: lastReportedFocusDiopters, minDistance)
+            if (from == null) {
+                listener?.onControlRejected("focus-pull-no-distance", "Wait for a focus reading or set a manual start point.")
+                return@execute
+            }
             if (activeTapFocusToken != null) clearTapFocusLocked(notify = true)
             if (afLockState != LockState.OFF) disableAfLock(notify = true)
             cancelFocusPullLocked()
@@ -2413,7 +2423,9 @@ class Camera2PreviewEngine(
             }
             heldRecordingWb = effective
             recordingWbCallback = onReady
-            recordingWbToken = recordingWbGate.begin(SystemClock.elapsedRealtime())
+            val now = SystemClock.elapsedRealtime()
+            recordingBalanceWindow.begin(now)
+            recordingWbToken = recordingWbGate.begin(now)
             val token = recordingWbToken
             recordingWbTimeout = Runnable {
                 cameraExecutor.execute {
@@ -2497,15 +2509,20 @@ class Camera2PreviewEngine(
             val desired = enabled && descriptor.aeLockSupported && (professionalExposure?.mode?.let { it == ExposureMode.AUTO }
                 ?: (requestedIso == null && requestedExposureNs == null)) && !isHighSpeedSession()
             if (desired == aeLockActive) return@execute
-            aeLockActive = desired
-            listener?.onAeLockChanged(desired)
+            val previous = aeLockActive
             val builder = repeatingBuilder ?: return@execute
             val configured = session ?: return@execute
-            applyManualControls(builder)
-            runCatching { configured.setEngineRepeatingRequest(builder, cameraExecutor, previewCaptureCallback(activeDescriptor, false)) }
+            aeLockActive = desired
+            runCatching {
+                applyManualControls(builder)
+                configured.setEngineRepeatingRequest(builder, cameraExecutor, previewCaptureCallback(activeDescriptor, false))
+            }
+                .onSuccess { listener?.onAeLockChanged(desired) }
                 .onFailure {
-                    aeLockActive = false
-                    listener?.onAeLockChanged(false)
+                    // Submission failed: the old request remains live, including a refused unlock.
+                    aeLockActive = previous
+                    runCatching { applyManualControls(builder) }
+                    listener?.onAeLockChanged(previous)
                     listener?.onControlRejected("ae-lock-failed", it.message ?: "AE lock update failed.")
                 }
         }
@@ -2572,8 +2589,7 @@ class Camera2PreviewEngine(
             }
             when (behavior) {
                 AfLockBehavior.FREEZE_CURRENT -> {
-                    val frozen = lastReportedFocusDiopters
-                        ?: descriptor.minimumFocusDistance?.takeIf { it > 0f }?.let { 0f }
+                    val frozen = reportedFocusPosition(lastReportedFocusDiopters, descriptor.minimumFocusDistance)
                     if (frozen == null) {
                         listener?.onControlRejected("af-lock-no-distance", "No focus distance to freeze yet.")
                         return@execute
@@ -2833,6 +2849,7 @@ class Camera2PreviewEngine(
         /** With [hlgOutput]: record HDR10 (PQ) instead of HLG; only honoured for a profile that offers it. */
         hdr10Output: Boolean = false,
         sampleListener: EncodedSampleListener? = null,
+        requireDirectMasterFps: Int = 0,
     ): Boolean {
         val pipeline = logPipeline ?: return false
         val descriptor = activeDescriptor ?: return false
@@ -2854,6 +2871,11 @@ class Camera2PreviewEngine(
             hasEncoderOverride = false,
             targetFps = requestedTargetFps,
         )
+        // Check the actual engine state too. A capability report alone cannot guarantee this graph.
+        if (requireDirectMasterFps != 0 && (!useDirect10Bit || requestedTargetFps != requireDirectMasterFps ||
+                recordingGeometry.sourceSize.width != 3840 || recordingGeometry.sourceSize.height != 2160 ||
+                recordingGeometry.mode != RecordingGeometryMode.NATIVE_RASTER ||
+                activeLogProfile?.sourcePath != OpenCineLogSourcePath.HLG10_BT2020)) return false
         if (useDirect10Bit) {
             val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
             val direct = try {

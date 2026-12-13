@@ -1,0 +1,236 @@
+{
+  "scope": "Synthetic six-frame luma challenge. No Pura phone media or camera qualification.",
+  "ffmpeg": "ffmpeg version 9.0.2-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers",
+  "numpy": "2.3.5",
+  "x265_args": "-c:v libx265 -x265-params pools=2:frame-threads=2:log-level=error -pix_fmt yuv420p10le -preset fast -crf 16 -tag:v hvc1",
+  "clips": [
+    {
+      "synthetic_file": "dither.mkv",
+      "sha256": "4bcf36511e62c0f5dc0ffae3e6c9e47b1301d914ea72aad9762fbbaf8be1cbb8",
+      "layout": "uniform_patch",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "mean_response_only",
+        "fine_mean": 0.9986110329627991,
+        "spatial_se": 0.005068859709445567,
+        "fine_exact_pair_fraction": 0.0,
+        "null_mae": 0.0,
+        "coarse_mae": 0.0,
+        "baseline_mae": 0.0,
+        "occupied_codes": 207
+      },
+      "all_verdicts": [
+        "mean_response_only"
+      ]
+    },
+    {
+      "synthetic_file": "dither.mp4",
+      "sha256": "d48b0b1b518da251206f5050a7e4850225249b18114374088caad76825aed08b",
+      "layout": "uniform_patch",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "one_code_resolved_in_fixture",
+        "fine_mean": 0.9970566034317017,
+        "spatial_se": 0.004563548857183339,
+        "fine_exact_pair_fraction": 0.952667297979798,
+        "null_mae": 0.0017203283496201038,
+        "coarse_mae": 0.008443806320428848,
+        "baseline_mae": 0.004316572709517045,
+        "occupied_codes": 832
+      },
+      "all_verdicts": [
+        "one_code_resolved_in_fixture"
+      ]
+    },
+    {
+      "synthetic_file": "native.mkv",
+      "sha256": "c58f02d0a4d7a6a91c17a1b696e5f0fb2b4b8703f7ea9db338019bb3e4a0e24c",
+      "layout": "uniform_patch",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "one_code_resolved_in_fixture",
+        "fine_mean": 1.0,
+        "spatial_se": 0.0,
+        "fine_exact_pair_fraction": 1.0,
+        "null_mae": 0.0,
+        "coarse_mae": 0.0,
+        "baseline_mae": 0.0,
+        "occupied_codes": 346
+      },
+      "all_verdicts": [
+        "one_code_resolved_in_fixture"
+      ]
+    },
+    {
+      "synthetic_file": "native.mp4",
+      "sha256": "036cfa6feb598b503c7d64a34e51477d9069b5e0a65e8bad7021359da30959b8",
+      "layout": "uniform_patch",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "one_code_resolved_in_fixture",
+        "fine_mean": 0.9941524863243103,
+        "spatial_se": 0.0022097877324007277,
+        "fine_exact_pair_fraction": 0.989749053030303,
+        "null_mae": 0.001641414244659245,
+        "coarse_mae": 0.004292921628803015,
+        "baseline_mae": 0.0029157465154474433,
+        "occupied_codes": 827
+      },
+      "all_verdicts": [
+        "one_code_resolved_in_fixture"
+      ]
+    },
+    {
+      "synthetic_file": "spatial_dither.mkv",
+      "sha256": "79774277afafab9a2dc4a74a68b521b0b6cbdc13b80518d02d8a2bc304814c6c",
+      "layout": "random_per_sample",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "mean_response_only",
+        "fine_mean": 1.0037246942520142,
+        "spatial_se": 0.005183430417593797,
+        "fine_exact_pair_fraction": 0.0,
+        "null_mae": 0.0,
+        "coarse_mae": 0.0,
+        "baseline_mae": 0.0,
+        "occupied_codes": 207
+      },
+      "all_verdicts": [
+        "mean_response_only"
+      ]
+    },
+    {
+      "synthetic_file": "spatial_dither.mp4",
+      "sha256": "6a98aeeaf9e8b3bb44f6b8e792761785e6d0c3b805853b764664d7d22ec555cc",
+      "layout": "random_per_sample",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "one_code_lost",
+        "fine_mean": 0.0037563128862529993,
+        "spatial_se": 0.002395181768156083,
+        "fine_exact_pair_fraction": 0.4098405934343434,
+        "null_mae": 0.002320075873285532,
+        "coarse_mae": 0.01194759737700224,
+        "baseline_mae": 0.24199033216996627,
+        "occupied_codes": 831
+      },
+      "all_verdicts": [
+        "one_code_lost"
+      ]
+    },
+    {
+      "synthetic_file": "spatial_native.mkv",
+      "sha256": "e688b6d8f49e315e1b29bb4de999ddb31d2734fc2aeffab9c285ff89920cb6e6",
+      "layout": "random_per_sample",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "one_code_resolved_in_fixture",
+        "fine_mean": 1.0,
+        "spatial_se": 0.0,
+        "fine_exact_pair_fraction": 1.0,
+        "null_mae": 0.0,
+        "coarse_mae": 0.0,
+        "baseline_mae": 0.0,
+        "occupied_codes": 346
+      },
+      "all_verdicts": [
+        "one_code_resolved_in_fixture"
+      ]
+    },
+    {
+      "synthetic_file": "spatial_native.mp4",
+      "sha256": "a18757836c68b60aebb702a3e4f15e50910545369661d66cf374e64b9446aa3c",
+      "layout": "random_per_sample",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "one_code_lost",
+        "fine_mean": 0.0009469694923609495,
+        "spatial_se": 0.002437465896242673,
+        "fine_exact_pair_fraction": 0.46405460858585856,
+        "null_mae": 0.001325757708400488,
+        "coarse_mae": 0.008901504799723625,
+        "baseline_mae": 0.25389785766601564,
+        "occupied_codes": 831
+      },
+      "all_verdicts": [
+        "one_code_lost"
+      ]
+    },
+    {
+      "synthetic_file": "spatial_truncate.mkv",
+      "sha256": "2bc537b29cc71c8b583fff422c3f6f6e5cdec5358a73624cc0d676f4cdd9fec9",
+      "layout": "random_per_sample",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "one_code_lost",
+        "fine_mean": 0.0,
+        "spatial_se": 0.0,
+        "fine_exact_pair_fraction": 0.0,
+        "null_mae": 0.0,
+        "coarse_mae": 0.0,
+        "baseline_mae": 0.0,
+        "occupied_codes": 202
+      },
+      "all_verdicts": [
+        "one_code_lost"
+      ]
+    },
+    {
+      "synthetic_file": "spatial_truncate.mp4",
+      "sha256": "79c411b1e775647ac25507d0ad5886cd28335cacd179eb2debf6b6a9c42121bd",
+      "layout": "random_per_sample",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "one_code_lost",
+        "fine_mean": -3.156565799145028e-05,
+        "spatial_se": 3.15656578710804e-05,
+        "fine_exact_pair_fraction": 7.891414141414142e-05,
+        "null_mae": 0.0006313131889328361,
+        "coarse_mae": 0.012436866760253906,
+        "baseline_mae": 0.0020122181285511364,
+        "occupied_codes": 824
+      },
+      "all_verdicts": [
+        "one_code_lost"
+      ]
+    },
+    {
+      "synthetic_file": "truncate.mkv",
+      "sha256": "2d82af8a49638e33150eb2d4e9840e452ed8b1657f6f0892b2e37a2ffee054ff",
+      "layout": "uniform_patch",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "one_code_lost",
+        "fine_mean": 0.0,
+        "spatial_se": 0.0,
+        "fine_exact_pair_fraction": 0.0,
+        "null_mae": 0.0,
+        "coarse_mae": 0.0,
+        "baseline_mae": 0.0,
+        "occupied_codes": 202
+      },
+      "all_verdicts": [
+        "one_code_lost"
+      ]
+    },
+    {
+      "synthetic_file": "truncate.mp4",
+      "sha256": "79c411b1e775647ac25507d0ad5886cd28335cacd179eb2debf6b6a9c42121bd",
+      "layout": "uniform_patch",
+      "frame_count": 6,
+      "first_frame": {
+        "result": "one_code_lost",
+        "fine_mean": -6.313130870694295e-05,
+        "spatial_se": 0.00031634768984853753,
+        "fine_exact_pair_fraction": 0.0001893939393939394,
+        "null_mae": 0.0006313131889328361,
+        "coarse_mae": 0.012436866760253906,
+        "baseline_mae": 0.0018938931551846592,
+        "occupied_codes": 824
+      },
+      "all_verdicts": [
+        "one_code_lost"
+      ]
+    }
+  ]
+}

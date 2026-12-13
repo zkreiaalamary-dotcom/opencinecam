@@ -5,6 +5,8 @@
 
 package com.librestatic.opencinecam.capture
 
+import com.librestatic.opencinecam.usesLogGraph
+
 import androidx.compose.material3.LocalTextStyle
 import com.librestatic.opencinecam.ui.theme.LocalCineColors
 import androidx.compose.material3.MaterialTheme
@@ -211,11 +213,14 @@ internal fun StatusInfoBar(state: CameraUiState, settings: CameraSettings) {
             facts?.writtenMegabytesPerSecond?.let { add(stringResource(R.string.raw_video_rate_written, it)) }
         } else if (video) {
             add(when (state.selectedMode) {
-                CaptureMode.LOG -> "HEVC 10-bit LOG"
-                CaptureMode.HLG -> "HEVC 10-bit HLG"
+                CaptureMode.LOG -> "LOG · GPU"
+                CaptureMode.HLG -> "HEVC · " + settings.hdrVideoFormat.label
                 else -> resolveVideoCodec(settings.videoCodec, hevcAvailable).label
             })
-            add("${settings.videoBitrateMbps} Mbps")
+            val nominal = if (state.selectedMode.usesLogGraph)
+                com.librestatic.opencinecam.camera.RecordingDataRate.gpuVideoBps(settings.videoBitrateMbps * 1_000_000, state.targetFps) / 1_000_000
+            else settings.videoBitrateMbps
+            add("~$nominal Mbps")
             add(if (silent) stringResource(R.string.status_audio_off)
                 else audioOutputLabel(settings.audioOutputFormat) + " " + formatAudioRate(settings.audioSampleRateHz))
             // The projection of the take that would start, not the setting's 30 fps reference bitrate.

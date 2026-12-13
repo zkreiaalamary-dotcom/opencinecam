@@ -5,8 +5,8 @@
     <string name="onb_get_started">Get started</string>
     <string name="onb_start_shooting">Start shooting</string>
     <string name="onb_page_counter">%1$d / %2$d</string>
-    <string name="onb_welcome_title">OpenCineCam</string>
-    <string name="onb_welcome_body">A free, open-source cinema camera for your phone. Manual exposure, LOG, LUTs, scopes and pro audio, all on-device: no account, no tracking.</string>
+    <string name="onb_welcome_title">PURA CINEMA</string>
+    <string name="onb_welcome_body">Open Modes to choose a direct HLG master on supported cameras. Keep the original clip for grading and use the scopes to protect highlights.</string>
     <string name="onb_features_label">What you can do</string>
     <string name="onb_features_title">Shoot like a cinema camera</string>
     <string name="onb_feature_manual">Full manual control</string>

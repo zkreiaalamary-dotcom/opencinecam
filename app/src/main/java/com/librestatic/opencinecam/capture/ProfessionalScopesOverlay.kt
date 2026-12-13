@@ -160,7 +160,7 @@ internal fun CameraUiState.scopeAnalysisLive(fresh: Boolean): Boolean = fresh &&
     val shortLabels = tabs.map { stringResource(scopeTabLabel(it, short = true)) }
     // Plan with the widest chip text so the header does not reflow when the status changes.
     val chipTexts = listOf(R.string.scope_domain_waiting, R.string.scope_suspended, R.string.scope_domain_isp,
-        R.string.scope_domain_sdr, R.string.scope_domain_log).map { stringResource(it) }
+        R.string.scope_domain_sdr, R.string.scope_domain_log, R.string.scope_domain_hlg).map { stringResource(it) }
     val keyboard = LocalAdaptiveWindow.current.hardwareKeyboard
     val hideLabel = stringResource(R.string.scope_hide).let { if (keyboard) withShortcut(it, ShortcutAction.SCOPES) else it }
     val colors = MaterialTheme.colorScheme
@@ -232,6 +232,7 @@ private fun scopeDomainLabel(domain: MonitoringSignalDomain): Int = when (domain
 }
 
 private fun scopeTabLabel(tab: ScopeTab, short: Boolean): Int = when (tab) {
+    ScopeTab.PARADE -> if (short) R.string.scope_parade_short else R.string.scope_parade
     ScopeTab.WAVEFORM -> if (short) R.string.scope_tab_waveform_short else R.string.scope_tab_waveform
     ScopeTab.VECTORSCOPE -> if (short) R.string.scope_tab_vectorscope_short else R.string.scope_tab_vectorscope
     ScopeTab.FALSE_COLOR -> if (short) R.string.scope_tab_false_color_short else R.string.scope_tab_false_color
@@ -240,6 +241,7 @@ private fun scopeTabLabel(tab: ScopeTab, short: Boolean): Int = when (tab) {
 
 /** What each scope shows, for the tab's long-press help. */
 private fun scopeTabHelp(tab: ScopeTab): Int = when (tab) {
+    ScopeTab.PARADE -> R.string.scope_parade_help
     ScopeTab.WAVEFORM -> R.string.scope_tab_waveform_help
     ScopeTab.VECTORSCOPE -> R.string.scope_tab_vectorscope_help
     ScopeTab.FALSE_COLOR -> R.string.scope_tab_false_color_help
@@ -247,6 +249,7 @@ private fun scopeTabHelp(tab: ScopeTab): Int = when (tab) {
 }
 
 private fun scopeTabTag(tab: ScopeTab): String = when (tab) {
+    ScopeTab.PARADE -> "monitoring-tab-parade"
     ScopeTab.WAVEFORM -> "monitoring-tab-waveform"
     ScopeTab.VECTORSCOPE -> "monitoring-tab-vectorscope"
     ScopeTab.FALSE_COLOR -> "monitoring-tab-false-color"
@@ -317,6 +320,7 @@ private fun scopeTabTag(tab: ScopeTab): String = when (tab) {
     histogramMode: HistogramMode?, modifier: Modifier) {
     val frame = state.monitoringScopes
     when (tab) {
+        ScopeTab.PARADE -> ParadeScope(frame?.takeIf { current && it.hasParade }, options, modifier)
         ScopeTab.WAVEFORM -> WaveformScope(frame?.waveformDensity?.takeIf { current && it.isNotEmpty() }, options, modifier)
         ScopeTab.VECTORSCOPE -> Vectorscope(frame?.vectorscopeCounts?.takeIf { current && it.isNotEmpty() }, options, modifier)
         ScopeTab.FALSE_COLOR -> FalseColorLegend(options, frame?.falseColorBands?.takeIf { current && it.isNotEmpty() }, modifier)
@@ -448,5 +452,36 @@ private fun DrawScope.drawDensity(counts: List<Int>, area: Rect, color: Color, o
     counts.forEachIndexed { index, count ->
         if (count > 0) drawRect(color.copy(alpha = ((.2f + .8f * kotlin.math.sqrt(count.toFloat() / peak)) * opacity).coerceIn(0f, 1f)),
             Offset(area.left + (index % 64) * cell.width, area.top + (index / 64) * cell.height), cell)
+    }
+}
+
+/** Each trace shares the same density scale. Horizontal position follows the preview sample. */
+@Composable private fun ParadeScope(frame: MonitoringScopeFrame?, options: MonitoringOptions, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val title = stringResource(R.string.scope_parade)
+    val traces = remember { listOf(Color(0xffff7067), Color(0xff78ed9d), Color(0xff69aeff)) }
+    Canvas(modifier.background(colors.surfaceContainerLowest).semantics { contentDescription = title }
+        .testTag(if (frame != null) "monitoring-rgb-parade" else "monitoring-scope-idle")) {
+        val grid = colors.onSurfaceVariant.copy(alpha = .34f)
+        val gap = 3.dp.toPx()
+        val width = (size.width - 2 * gap) / 3
+        if (width <= 0 || size.height <= 0) return@Canvas
+        val cell = Size(width / 32, size.height / 64)
+        val opacity = options.opacityPercent / 100f
+        val full = (frame?.sampleCount ?: 0).coerceAtLeast(32) / 32f
+        for (ch in 0..2) {
+            val start = ch * (width + gap)
+            for (k in 0..4) {
+                val y = size.height * k / 4
+                drawLine(grid, Offset(start, y), Offset(start + width, y), 1.dp.toPx())
+            }
+            if (frame == null) continue
+            for (row in 0 until 64) for (x in 0 until 32) {
+                val count = frame.paradeCount(ch, x, row)
+                if (count == 0) continue
+                val alpha = (.18f + 2.4f * kotlin.math.sqrt(count / full)).coerceAtMost(1f) * opacity
+                drawRect(traces[ch].copy(alpha = alpha), Offset(start + cell.width * x, row * cell.height), cell)
+            }
+        }
     }
 }

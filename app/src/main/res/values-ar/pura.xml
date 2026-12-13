@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pura_master">PURA MASTER · تسجيل HLG مباشر</string>
+    <string name="pura_master_lock">اختر ٣٠ للتفاصيل أو ٦٠ للحركة. يحدّ المشفّر معدل البت ويثبّت توازن الأبيض التلقائي عند التسجيل. يحفظ الأبعاد الأصلية ويوقف تصحيح العدسة والضغط البصري واللون الناعم. اختر HLG العادي أدناه للخروج.</string>
+    <string name="pura_master_auto">اختر ٣٠ للتفاصيل أو ٦٠ للحركة. يحدّ المشفّر معدل البت ويحفظ توازن الأبيض الحالي والأبعاد الأصلية. يوقف تصحيح العدسة والضغط البصري واللون الناعم. اختر HLG العادي أدناه للخروج.</string>
+    <string name="pura_master_badge">MASTER · تسجيل HLG مباشر فقط</string>
+    <string name="pura_master_check">تحقق من إعدادات التسجيل المباشر</string>
+    <string name="pura_master_blocked">تعذّر التسجيل المباشر بهذه الإعدادات. أعد اختيار معدل الإطارات في MASTER أو اختر HLG العادي.</string>
+    <string name="pura_gpu_badge">OCLOG2 · يمر عبر ٨ بت</string>
+    <string name="scope_parade">قنوات الألوان</string>
+    <string name="scope_parade_short">RGB</string>
+    <string name="scope_parade_help">قارن مستويات الأحمر والأخضر والأزرق عبر عرض الصورة. القراءات مأخوذة من عينة المعاينة وقد تختلف عن ملف التسجيل.</string>
+</resources>

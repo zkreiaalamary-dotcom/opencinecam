@@ -126,6 +126,9 @@ internal fun CaptureModeContent(
     onSelect: (CaptureMode) -> Unit,
     onClose: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    masterRates: List<Int> = emptyList(),
+    masterLock: Boolean = false,
+    onMaster: (Int) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val haptics = LocalAppHaptics.current
@@ -134,6 +137,30 @@ internal fun CaptureModeContent(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         CapturePaneHeader(stringResource(R.string.modes_title), onClose)
+        if (masterRates.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                .background(colors.secondaryContainer).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(stringResource(R.string.pura_master), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    color = colors.onSecondaryContainer)
+                Text(stringResource(if (masterLock) R.string.pura_master_lock else R.string.pura_master_auto),
+                    color = colors.onSecondaryContainer, fontSize = 12.sp, lineHeight = 17.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    masterRates.forEach { rate ->
+                        Box(Modifier.weight(1f).heightIn(min = 50.dp).clip(RoundedCornerShape(10.dp))
+                            .background(if (rate == 30) colors.primary else colors.surfaceContainerHigh)
+                            .testTag("pura-master-$rate")
+                            .clickable(enabled = !recording, role = Role.Button) {
+                                haptics.perform(HapticEvent.Select)
+                                onMaster(rate)
+                                onClose?.invoke()
+                            }.padding(6.dp), contentAlignment = Alignment.Center) {
+                            Text("4K  ${rate}p", fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                                color = if (rate == 30) colors.onPrimary else colors.onSurface)
+                        }
+                    }
+                }
+            }
+        }
         choices.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { choice ->

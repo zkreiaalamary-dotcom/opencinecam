@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pura_master">PURA MASTER · Direct HLG</string>
+    <string name="pura_master_lock">30p for texture, 60p for motion. Bitrate capped by codec. Holds auto WB on record. Disables lens correction, squeeze and Smooth Color. Choose standard HLG below to leave direct-only mode.</string>
+    <string name="pura_master_auto">30p for texture, 60p for motion. Bitrate capped by codec. Keeps WB settings. Disables lens correction, squeeze and Smooth Color. Choose standard HLG below to leave direct-only mode.</string>
+    <string name="pura_master_badge">MASTER · DIRECT ONLY · HLG</string>
+    <string name="pura_master_check">MASTER · CHECK PROFILE</string>
+    <string name="pura_master_blocked">Direct HLG unavailable with these settings. Reselect a Master rate or choose standard HLG.</string>
+    <string name="pura_gpu_badge">OCLOG2 · GPU · 8-bit bridge</string>
+    <string name="scope_parade">RGB parade</string>
+    <string name="scope_parade_short">RGB</string>
+    <string name="scope_parade_help">Compare red, green and blue signal levels across the preview. Scopes use sampled preview values, not the encoded master.</string>
+</resources>

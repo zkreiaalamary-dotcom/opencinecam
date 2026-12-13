@@ -129,7 +129,7 @@ internal fun planModeSwitch(mode: CaptureMode, state: CameraUiState, settings: C
         CaptureMode.VIDEO -> false
         else -> settings.videoOffSpeed
     }
-    val updated = settings.copy(videoOffSpeed = offSpeed).let { base ->
+    val updated = settings.copy(videoOffSpeed = offSpeed, puraMasterFps = 0).let { base ->
         profile?.let { base.copy(videoWidth = it.width, videoHeight = it.height, videoFps = it.fps) }
             ?: if (leavingSlowMotion) base.copy(videoFps = normalFps) else base
     }

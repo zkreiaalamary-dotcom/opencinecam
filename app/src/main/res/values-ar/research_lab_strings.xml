@@ -13,4 +13,7 @@
     <string name="research_lab_exporting">يجري تصدير الأدلة…</string>
     <string name="research_lab_exported">تم حفظ حزمة الأدلة.</string>
     <string name="research_lab_no_evidence">شغّل تجربة واحدة على الأقل قبل التصدير.</string>
+    <string name="research_pura_direct">اختبار HLG المباشر بدقة 4K</string>
+    <string name="research_pura_description">ثبّت الهاتف أمام مشهد مضاء جيدًا فيه مؤشر متحرك. يقارن المختبر مقاطع صامتة بمعدلات بت مختلفة عند 30 و60 إطارًا في الثانية، ثم يكرر الإعدادات المستقرة لمدة 30 ثانية.</string>
+    <string name="research_pura_soak">أضف 5 دقائق لكل معدل مستقر (نحو 9 غيغابايت للمعدلين بأقصى إعداد)</string>
 </resources>

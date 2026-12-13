@@ -129,7 +129,7 @@ internal fun <U> recoveredSidecar(bundleId: String, clip: RecoveredRow<U>, video
 }
 
 /** What the sidecar adds when the container was repaired: the `moov` was rebuilt from the take's side index (PLAN-072). */
-private fun moovRebuiltFields(rebuilt: Mp4RebuildResult.Rebuilt?): Map<String, JsonElement> =
+internal fun moovRebuiltFields(rebuilt: Mp4RebuildResult.Rebuilt?): Map<String, JsonElement> =
     if (rebuilt == null) emptyMap() else mapOf(
         "moovRebuilt" to JsonPrimitive(true),
         "moovRebuiltSamples" to buildJsonObject { put("video", rebuilt.videoSamples); put("audio", rebuilt.audioSamples) },

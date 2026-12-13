@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Admission policy for bypassing the GLES render stage and feeding Camera2 HAL's
- * native 10-bit CUVA HLG (`0x324` / `HAL_PIXEL_FORMAT_YCBCR_P010`) directly into
+ * CUVA HLG (vendor format `0x324` on earlier probes, opaque layout) directly into
  * the hardware HEVC Main10 encoder `MediaCodec.createInputSurface()`.
  */
 internal object Direct10BitVideoPolicy {
@@ -72,8 +72,10 @@ internal class Direct10BitVideoRecorder private constructor(
     private val onRecordedFrame: ((Long, Long) -> Unit)?,
     private val onStopped: (Boolean, OpenCineLogRecordingEvidence?) -> Unit,
     val fileRetirement: OpenCineLogGpuPipeline.RecordingFileRetirement,
-    private val sampleListener: EncodedSampleListener?,
+    sampleListener: EncodedSampleListener?,
 ) {
+    private val indexListener = sampleListener?.let(::GuardedEncodedSampleListener)
+    private val diagnostics = DirectCaptureDiagnostics(targetFps)
     private val takeId = takeIds.incrementAndGet()
     private val started = AtomicBoolean(false)
     private val stopRequested = AtomicBoolean(false)
@@ -207,6 +209,7 @@ internal class Direct10BitVideoRecorder private constructor(
             val csd = format.getByteBuffer("csd-0")?.duplicate()?.let { value ->
                 ByteArray(value.remaining()).also { value.get(it) }
             } ?: return
+            diagnostics.readConfig(csd)
             val rewritten = rewriteHlgTransfer(csd)
             containerVuiTransfer = runCatching { HevcVuiTransfer.transferOf(rewritten) }.getOrNull()
             if (containerVuiTransfer == forcedTransfer) {
@@ -243,7 +246,7 @@ internal class Direct10BitVideoRecorder private constructor(
                             flags = sample.flags
                         },
                     )
-                    runCatching { sampleListener?.onSample(sample.video, sample.data.size, sample.presentationTimeUs, sample.flags) }
+                    indexListener?.onSample(sample.video, sample.data.size, sample.presentationTimeUs, sample.flags)
                     noteSample(sample.video, entry.sourceNs, sample.presentationTimeUs)
                 }
             pending.clear()
@@ -262,7 +265,7 @@ internal class Direct10BitVideoRecorder private constructor(
                         check(videoTrack < 0) { "Video encoder emitted its format twice." }
                         normalizeVideoFormat(format)
                         videoTrack = muxer.addTrack(format)
-                        runCatching { sampleListener?.onTrack(true, format, geometry.contentRotationDegrees) }
+                        indexListener?.onTrack(true, format, geometry.contentRotationDegrees)
                     } else {
                         check(audioTrack < 0) { "AAC encoder emitted its format twice." }
                         val csd = requireNotNull(format.getByteBuffer("csd-0")).duplicate().let { value ->
@@ -273,20 +276,22 @@ internal class Direct10BitVideoRecorder private constructor(
                             format.getInteger(MediaFormat.KEY_ENCODER_DELAY)
                         } else null
                         audioTrack = muxer.addTrack(format)
-                        runCatching { sampleListener?.onTrack(false, format, 0) }
+                        indexListener?.onTrack(false, format, 0)
                     }
                     startMuxerIfReady()
                     return true
                 }
-                else -> if (index >= 0) {
+                else -> if (index >= 0) return targetCodec.consumeOutput(index) {
                     val buffer = targetCodec.getOutputBuffer(index)
                     val isCodecConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
-                    if (info.size > 0 && buffer != null && !isCodecConfig) {
+                    if (info.size > 0 && !isCodecConfig) {
+                        checkNotNull(buffer) { "Encoder returned a non-empty sample without a buffer." }
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
                         val mappedNs: Long
                         val ptsUs: Long
                         if (video) {
+                            diagnostics.onPicture(info.presentationTimeUs, info.size, info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0)
                             mappedNs = timestampBootMapper.mapToBoottimeNs(
                                 info.presentationTimeUs * 1_000L,
                                 android.os.SystemClock.elapsedRealtimeNanos(),
@@ -298,7 +303,7 @@ internal class Direct10BitVideoRecorder private constructor(
                             mappedNs = info.presentationTimeUs * 1_000L
                             ptsUs = info.presentationTimeUs
                         }
-                        val inBandIdr = video && (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0)
+                        val inBandIdr = video && (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) && hasInBandSps(buffer)
                         if (muxerStarted) {
                             val normalizedPtsUs = timestampNormalizer.normalize(video, ptsUs)
                             val normalizedInfo = MediaCodec.BufferInfo().apply { set(info.offset, info.size, normalizedPtsUs, info.flags) }
@@ -310,7 +315,7 @@ internal class Direct10BitVideoRecorder private constructor(
                                 }
                             }
                             muxer.writeSampleData(if (video) videoTrack else audioTrack, sample, normalizedInfo)
-                            runCatching { sampleListener?.onSample(video, normalizedInfo.size, normalizedPtsUs, normalizedInfo.flags) }
+                            indexListener?.onSample(video, normalizedInfo.size, normalizedPtsUs, normalizedInfo.flags)
                             noteSample(video, mappedNs, normalizedPtsUs)
                         } else {
                             check(pending.size < maxPendingSamples) { "Muxer format/epoch negotiation buffer overflowed." }
@@ -332,8 +337,6 @@ internal class Direct10BitVideoRecorder private constructor(
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                         if (video) videoEos = true else audioEos = true
                     }
-                    targetCodec.releaseOutputBuffer(index, false)
-                    return true
                 }
             }
             return false
@@ -423,7 +426,8 @@ internal class Direct10BitVideoRecorder private constructor(
                     range = "limited",
                     codecMime = candidate.mime,
                     codecProfile = "Main10",
-                    eglRenderTargetBits = 10,
+                    eglRenderTargetBits = 0, // No EGL target in the recorded path. Coded depth is read from the SPS.
+                    directCapture = diagnostics.report(),
                     codecName = candidate.codecName,
                     targetFps = targetFps,
                     transformSha256 = "direct-surface-bt2020-hlg",
@@ -479,7 +483,6 @@ internal class Direct10BitVideoRecorder private constructor(
             val candidate = OpenCineLogGpuPipeline.findEncoder(encodedSize, targetFps)
                 ?: error("No hardware HEVC Main10 Surface encoder accepts ${encodedSize.width}x${encodedSize.height} at $targetFps fps.")
             val fileRetirement = OpenCineLogGpuPipeline.RecordingFileRetirement()
-            val ownedOutput = ParcelFileDescriptor.dup(output.fileDescriptor)
             val calibration = audio?.let {
                 OpenCineLogGpuPipeline.EmbeddedAac.calibrate(context.applicationContext, it, isCancelled)
             }
@@ -511,6 +514,8 @@ internal class Direct10BitVideoRecorder private constructor(
             var muxer: MediaMuxer? = null
             var embeddedAac: OpenCineLogGpuPipeline.EmbeddedAac? = null
             var codecStarted = false
+            // Only acquire the descriptor once calibration and format construction have succeeded.
+            val ownedOutput = ParcelFileDescriptor.dup(output.fileDescriptor)
             return try {
                 codec = MediaCodec.createByCodecName(candidate.codecName)
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -566,4 +571,20 @@ internal class Direct10BitVideoRecorder private constructor(
             }
         }
     }
+}
+
+/** A failed mux write must not strand a dequeued codec buffer or mask the original storage error. */
+private inline fun MediaCodec.consumeOutput(index: Int, read: () -> Unit): Boolean {
+    try {
+        read()
+    } catch (problem: Throwable) {
+        try {
+            releaseOutputBuffer(index, false)
+        } catch (cleanup: Throwable) {
+            if (cleanup !== problem) problem.addSuppressed(cleanup)
+        }
+        throw problem
+    }
+    releaseOutputBuffer(index, false)
+    return true
 }

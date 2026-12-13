@@ -10,10 +10,12 @@ package com.librestatic.opencinecam.research
 internal class LabAutonomousPlanner(
     private val candidates: List<LabCase>,
     private val knowledge: LabKnowledgeBase,
+    val campaign: LabPuraCampaign? = null,
 ) {
     private val fallbackSearch = LabSearch(candidates)
 
     fun remainingPlannedCount(history: List<LabResult>, skippedKeys: Set<String> = emptySet()): Int {
+        campaign?.let { return it.remaining(history, skippedKeys) }
         val simHistory = history.toMutableList()
         val localSkipped = skippedKeys.toMutableSet()
         var count = 0
@@ -28,6 +30,7 @@ internal class LabAutonomousPlanner(
     }
 
     fun next(history: List<LabResult>, skippedKeys: Set<String> = emptySet()): LabDecision? {
+        campaign?.let { return it.next(history, skippedKeys) }
         val seen = history.map { it.attempt.key }.toSet() + skippedKeys
 
         // 0. Bound to 1 retry on inconclusive/borderline/interrupted prioritized probes to verify reproducibility or catch contradictions.
@@ -253,7 +256,9 @@ internal class LabAutonomousPlanner(
         )
     }
 
-    fun stageLabel(case: LabCase): String = when (case.path) {
+    fun stageLabel(case: LabCase): String = if (campaign != null) {
+        "HLG 4K ${case.fps} fps · ${case.windowSeconds()} s"
+    } else when (case.path) {
         LabPath.CODEC_SYNTHETIC_MATRIX -> "Stage A · Synthetic Encoder Matrix"
         LabPath.LOG_REGULAR_4K30, LabPath.GPU_HEVC_4K30 -> "Stage B · 4K30 LOG & GPU HEVC"
         LabPath.LOG_REGULAR_4K60, LabPath.GPU_HEVC_4K60 -> "Stage C · 4K60 LOG Escalation"

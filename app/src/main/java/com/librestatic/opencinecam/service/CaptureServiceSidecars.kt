@@ -45,6 +45,25 @@ internal fun CaptureService.hlgSidecarJson(evidence: OpenCineLogRecordingEvidenc
         .put("sourcePrimariesBasis", evidence.sourcePrimariesBasis)
         .put("sourceSurface", evidence.sourceSurface)
         .put("pixelPath", if (evidence.sourceSurface == "DIRECT_SURFACE_0x324") "camera-to-encoder" else "gpu")
+        .put("effectiveSourcePrecision", "UNKNOWN")
+        .put("eglRenderTargetBits", evidence.eglRenderTargetBits.takeIf { it > 0 } ?: JSONObject.NULL)
+        .apply {
+            evidence.directCapture?.let { report ->
+                put("codedLumaBits", report.codedLumaBits ?: JSONObject.NULL)
+                put("codedChromaBits", report.codedChromaBits ?: JSONObject.NULL)
+                put("codedDepthBasis", "HEVC SPS at output format change")
+                put("encoderOutput", JSONObject()
+                    .put("clock", "codec PTS in dequeue order before rebasing")
+                    .put("videoBytes", report.videoBytes)
+                    .put("keyFrames", report.keyFrames)
+                    .put("intervals", report.ptsIntervals)
+                    .put("equalPts", report.equalPts)
+                    .put("backwardsPts", report.backwardsPts)
+                    .put("positiveIntervalsUnderHalfPeriod", report.shortIntervals)
+                    .put("intervalsOverOneAndHalfPeriods", report.longIntervals)
+                    .put("rmsPeriodErrorUs", report.rmsPeriodErrorUs ?: JSONObject.NULL))
+            }
+        }
         .put("codecName", evidence.codecName)
         .put("codecProfile", evidence.codecProfile)
         .put("encoderVuiTransfer", evidence.encoderVuiTransfer ?: JSONObject.NULL)

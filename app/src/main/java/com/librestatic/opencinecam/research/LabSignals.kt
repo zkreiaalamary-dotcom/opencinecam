@@ -54,6 +54,15 @@ internal class LabSignals : Camera2PreviewListener, EncodedSampleListener, Camer
             "submittedAeFpsRange" to request.get(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)?.toString(),
             "reportedAeFpsRange" to result.get(CaptureResult.CONTROL_AE_TARGET_FPS_RANGE)?.toString(),
             "reportedFrameDurationNs" to result.get(CaptureResult.SENSOR_FRAME_DURATION),
+            "duringTake" to (started && stopped == null), "iso" to result.get(CaptureResult.SENSOR_SENSITIVITY),
+            "exposureNs" to result.get(CaptureResult.SENSOR_EXPOSURE_TIME),
+            "fNumber" to result.get(CaptureResult.LENS_APERTURE)?.takeIf { it.isFinite() },
+            "focusDiopters" to result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.takeIf { it.isFinite() },
+            "aeLocked" to result.get(CaptureResult.CONTROL_AE_LOCK),
+            "awbLocked" to result.get(CaptureResult.CONTROL_AWB_LOCK),
+            "awbGains" to result.get(CaptureResult.COLOR_CORRECTION_GAINS)?.let {
+                listOf(it.red, it.greenEven, it.greenOdd, it.blue).takeIf { gains -> gains.all { g -> g.isFinite() } }?.let { gains -> JSONArray(gains) }
+            },
         ))
     }
     @Volatile var preview = false
@@ -144,6 +153,7 @@ internal class LabSignals : Camera2PreviewListener, EncodedSampleListener, Camer
         "gpuSensorNsAndInputPtsNs" to gpuFrames.snapshot(),
         "muxerInputPtsUsAndBytes" to encoded.snapshot(),
         "droppedObservationEvents" to dropped.get(),
+        "observationRowsTruncated" to (cameraFrames.truncated || gpuFrames.truncated || encoded.truncated),
     )
 
     fun notice(kind: String, data: JSONObject) = offer(LabStage.CAMERA, data.put("notice", true).put("kind", kind))
@@ -164,10 +174,15 @@ private class LabTimestamps {
     private val first = LongArray(2_048)
     private val second = LongArray(first.size)
     private var count = 0
+    @Volatile var truncated = false
+        private set
 
     @Synchronized
     fun append(a: Long, b: Long): Boolean {
-        if (count >= first.size) return false
+        if (count >= first.size) {
+            truncated = true
+            return false
+        }
         first[count] = a
         second[count] = b
         return count++ == 0

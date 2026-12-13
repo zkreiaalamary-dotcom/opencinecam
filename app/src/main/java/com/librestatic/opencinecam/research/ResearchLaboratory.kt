@@ -49,7 +49,7 @@ internal class ResearchLaboratory(
 
     fun cancel() { cancelled.set(true) }
 
-    fun run(resume: Boolean): String {
+    fun run(resume: Boolean, campaignId: String = ""): String {
         check(exclusive.compareAndSet(false, true)) { "A research run is already closing." }
         try {
             val initialPower = LabPowerProfile.capture(context)
@@ -59,7 +59,9 @@ internal class ResearchLaboratory(
                 "local-" + context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
             } else revision
             val resumable = if (resume) LabJournal.latestResumable(root) else null
-            val journal = resumable ?: LabJournal.create(root, build, initialPower)
+            val journal = resumable ?: LabJournal.create(root, build, initialPower, campaignId)
+            val campaignKey = requireNotNull(journal.headerJson()).optString("campaign", "")
+            require(campaignKey in setOf("", LabPuraCampaign.QUICK, LabPuraCampaign.SOAK)) { "Unknown lab campaign." }
             LabJournal.setActiveSession(root, journal.sessionId)
             activeJournal = journal
             if (resume && resumable != null && !journal.compatibleWith(build) && journal.resumableOnDevice()) {
@@ -119,7 +121,11 @@ internal class ResearchLaboratory(
                 "The previous run's camera is unavailable."
             }
             val profiles = LabProfiles(manager, descriptor)
-            val candidates = profiles.cases()
+            val campaign = campaignKey.takeIf { it.isNotEmpty() }?.let {
+                check(cameraKey == null || descriptor.cameraId == cameraKey) { "Selected camera unavailable." }
+                profiles.puraCampaign(soak = it == LabPuraCampaign.SOAK)
+            }
+            val candidates = if (campaign == null) profiles.cases() else emptyList()
             val knowledge = LabKnowledgeBase.loadOrCreate(journal.directory)
             val inv = try {
                 profiles.inventory(descriptors)
@@ -148,7 +154,7 @@ internal class ResearchLaboratory(
             journal.inventory(inv)
             knowledge.ingestInventory(inv)
             knowledge.syncFromPriorAttempts(journal)
-            val planner = LabAutonomousPlanner(candidates, knowledge)
+            val planner = LabAutonomousPlanner(candidates, knowledge, campaign)
             val video = LabVideo(context, profiles, ::checkBudget)
             val regularLog = LabRegularLogRunner(context, descriptor, ::checkBudget)
             val sourceProbe = LabSourceProbe(context, descriptor, ::checkBudget)
@@ -212,6 +218,11 @@ internal class ResearchLaboratory(
     ): String {
         val priorCheckpoint = journal.readCheckpointState()
         val interruptedCounts = priorCheckpoint?.interruptedCounts?.toMutableMap() ?: linkedMapOf()
+        if (planner.campaign != null) {
+            // Interrupted process deaths also count toward the cap, even without a thermal pause callback.
+            journal.history().filter { it.verdict == LabVerdict.INTERRUPTED }.groupingBy { it.attempt.key }
+                .eachCount().forEach { (key, count) -> interruptedCounts[key] = maxOf(count, interruptedCounts[key] ?: 0) }
+        }
         val skippedKeys = priorCheckpoint?.skippedKeys?.toMutableSet() ?: linkedSetOf()
         val decisions = priorCheckpoint?.explorationDecisions?.toMutableList() ?: mutableListOf()
         val powerHistory = priorCheckpoint?.powerModeHistory?.toMutableList() ?: mutableListOf()
@@ -291,7 +302,7 @@ internal class ResearchLaboratory(
                     completed = completed,
                     hypothesis = hypothesis,
                     confirmedHypotheses = knowledge.confirmedCount(),
-                    totalHypotheses = knowledge.totalHypotheses(),
+                    totalHypotheses = if (planner.campaign != null) 0 else knowledge.totalHypotheses(),
                     batteryTempC = if (sample != null && sample.batteryTempTenthsC >= 0) sample.batteryTempTenthsC / 10.0 else null,
                     thermalStatus = sample?.thermalStatus,
                     thermalStatusName = sample?.thermalStatus?.let(::thermalStatusLabel),
@@ -331,7 +342,11 @@ internal class ResearchLaboratory(
             val effectiveHistory = effectiveHistoryFor(history, interruptedCounts, skippedKeys)
             val next = planner.next(effectiveHistory, skippedKeys)
             if (next == null) {
-                val reason = "All autonomous research objectives completed."
+                val reason = when {
+                    planner.campaign == null -> "All autonomous research objectives completed."
+                    !planner.campaign.supported -> "No direct CUVA 4K30/60 profile available on this camera. No synthetic fallback."
+                    else -> "Direct HLG checks finished. ${history.count { it.verdict == LabVerdict.OBSERVED }} passed the screening gates. Export for independent image review."
+                }
                 val pow = LabPowerProfile.capture(context).also { lastPowerSnapshot = it }
                 journal.saveCheckpointState(
                     buildCheckpoint(LabSessionState.COMPLETED, reason, "Complete", null, history, pow, 0),
@@ -348,7 +363,7 @@ internal class ResearchLaboratory(
                     completed = true,
                 )
                 runCatching { LabReportGenerator.generate(journal.directory, journal.inventoryJson(), history, knowledge, reason) }
-                return "Research complete. Evidence is ready to export."
+                return if (planner.campaign == null) "Research complete. Evidence is ready to export." else reason
             }
 
             val guardReason = explorationGuard.checkNext(effectiveHistory, next.attempt, interruptedCounts)
@@ -730,7 +745,7 @@ internal class ResearchLaboratory(
                             remainingPlanned = remaining,
                             hypothesis = decision.reason,
                             confirmedHypotheses = knowledge.confirmedCount(),
-                            totalHypotheses = knowledge.totalHypotheses(),
+                            totalHypotheses = if (planner.campaign != null) 0 else knowledge.totalHypotheses(),
                             batteryTempC = if (sample.batteryTempTenthsC >= 0) sample.batteryTempTenthsC / 10.0 else null,
                             thermalStatus = sample.thermalStatus,
                             thermalStatusName = thermalStatusLabel(sample.thermalStatus),

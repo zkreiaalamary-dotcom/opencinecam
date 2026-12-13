@@ -43,6 +43,7 @@
         android:label="${appLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:localeConfig="@xml/pura_locales"
         android:theme="@style/Theme.OpenCineCam">
         <activity
             android:name=".MainActivity"
